@@ -1096,7 +1096,7 @@ final class SiapApiClient {
                 if statusText.isEmpty { statusText = "BELUM PERIKSA" }
 
                 let actionHtml = rawCol(8)
-                let hashId = extractFirstMatch(pattern: #"(?:bapp_new_ekspor|cetak_bap|foto_detail|detail)/([A-Za-z0-9+/=_-]+?)(?=["'?#&\s<]|$)"#, in: actionHtml)
+                let hashId = extractFirstMatch(pattern: #"(?:bapp_new_ekspor|cetak_bap|foto_detail|detail)/([A-Za-z0-9+/=_%.-]+?)(?=["'?#&\s<]|$)"#, in: actionHtml)
                     ?? extractFirstMatch(pattern: #"data(?:-id)?=["']([^"']+)["']"#, in: actionHtml)
                     ?? ""
 
@@ -1218,6 +1218,266 @@ final class SiapApiClient {
             return nil
         }
         return nil
+    }
+
+    // MARK: - Native BAP Form Builder (1:1 Port of Android Siap3WebClient loadBapForm & submitBapForm)
+
+    func resolveBapHash(item: AssignedIpItem) -> String {
+        if let fromLink = extractFirstMatch(pattern: #"bapp_new_ekspor/([A-Za-z0-9+/=_%.-]+)"#, in: item.linkBuatBap),
+           !fromLink.isEmpty {
+            return fromLink
+        }
+        return item.hashId.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func resolveBapFormUrl(item: AssignedIpItem) -> String {
+        let hash = resolveBapHash(item: item)
+        guard !hash.isEmpty else { return "" }
+        return "\(SiapCrypto.siap3Base)/home#siapfb_pemeriksa/bapp_new_ekspor/\(hash)"
+    }
+
+    /// Resolves a matching AssignedIpItem from SIAP 3.0 siapfb_pemeriksa/browse_data
+    /// when BAP Builder is opened directly from Beranda / Detail PIB before Daftar IP was fetched.
+    func fetchBapItemMatch(
+        username: String,
+        password: String,
+        fallbackEmail: String = "",
+        noPib: String,
+        kodeTiket: String
+    ) async -> AssignedIpItem? {
+        let digits = noPib.filter(\.isNumber)
+        let query = digits.isEmpty ? kodeTiket.trimmingCharacters(in: .whitespacesAndNewlines) : digits
+        guard !query.isEmpty else { return nil }
+        guard let (items, _) = try? await fetchAssignedIps(
+            username: username,
+            password: password,
+            fallbackEmail: fallbackEmail,
+            query: query,
+            start: 0,
+            length: 25
+        ) else {
+            return nil
+        }
+        let targetTiket = kodeTiket.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetPib = SiapBapStatusHelper.normalizeNumericKey(noPib)
+        if let exact = items.first(where: {
+            (!targetTiket.isEmpty && targetTiket != "-" && $0.kodeTiket.caseInsensitiveCompare(targetTiket) == .orderedSame)
+            || (!targetPib.isEmpty && SiapBapStatusHelper.normalizeNumericKey($0.noPib) == targetPib)
+        }) {
+            return exact
+        }
+        return items.first
+    }
+
+    private func siap3XhrGet(urlStr: String) async throws -> (Int, Data, URLResponse?) {
+        guard let url = URL(string: urlStr) else {
+            throw SiapApiError.invalidURL
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 25
+        req.setValue(desktopUserAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        req.setValue("\(SiapCrypto.siap3Base)/home", forHTTPHeaderField: "Referer")
+        let (data, resp) = try await siap3Session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        return (code, data, resp)
+    }
+
+    /// Exact port of Android Siap3WebClient.loadBapForm:
+    /// 1) Resolves BAP hash (auto-fetches from SIAP 3.0 browse_data if absent)
+    /// 2) GET /siapfb_pemeriksa/bapp_new_ekspor/{hash} -> BapFormParser.parse
+    /// 3) Parallel fetch of select2nopl options + ttd_pj & ttd_ppf signature images using authenticated SIAP 3.0 cookies
+    func loadBapForm(
+        username: String,
+        password: String,
+        fallbackEmail: String = "",
+        item: AssignedIpItem
+    ) async throws -> BapWebForm {
+        var hash = resolveBapHash(item: item)
+        if hash.isEmpty {
+            if let fetched = await fetchBapItemMatch(
+                username: username,
+                password: password,
+                fallbackEmail: fallbackEmail,
+                noPib: item.noPib,
+                kodeTiket: item.kodeTiket
+            ) {
+                if fetched.isSudahBap {
+                    throw SiapApiError.message("Dokumen ini berstatus SUDAH BAP dan tidak dapat diedit lagi")
+                }
+                hash = resolveBapHash(item: fetched)
+            }
+        }
+        guard !hash.isEmpty else {
+            throw SiapApiError.message("Tautan formulir BAP tidak ditemukan. Tekan Perbarui lalu coba lagi.")
+        }
+
+        for attempt in 0..<2 {
+            try await ensureSiap3Login(username: username, password: password, fallbackEmail: fallbackEmail, force: attempt > 0)
+            let formUrl = "\(SiapCrypto.siap3Base)/siapfb_pemeriksa/bapp_new_ekspor/\(hash)"
+            let (code, data, resp) = try await siap3XhrGet(urlStr: formUrl)
+            let html = String(data: data, encoding: .utf8) ?? ""
+
+            if isSiap3SessionExpired(response: resp, body: html) {
+                invalidateSiap3Session()
+                if attempt == 0 { continue }
+                throw SiapApiError.message("Sesi SIAP 3.0 berakhir. Silakan coba lagi.")
+            }
+            guard code == 200 else {
+                throw SiapApiError.message("Formulir BAP tidak dapat dibuka (HTTP \(code))")
+            }
+            guard var parsed = BapFormParser.parse(html: html, hash: hash) else {
+                throw SiapApiError.message("Formulir BAP tidak tersedia. Kemungkinan BAP sudah dibuat atau dokumen belum siap.")
+            }
+
+            // Parallel fetch of select2nopl options + TTD PJ + TTD PPF bytes
+            async let noplTask = fetchBapNoplOptions(noplRaw: parsed.noplUrl, hash: hash)
+            async let pjTask = fetchBapSignatureBytes(urlPath: parsed.ttdPjUrl)
+            async let ppfTask = fetchBapSignatureBytes(urlPath: parsed.ttdPpfUrl)
+
+            parsed.noplOptions = await noplTask
+            parsed.ttdPjBytes = await pjTask
+            parsed.ttdPpfBytes = await ppfTask
+            return parsed
+        }
+        throw SiapApiError.message("Gagal membuka formulir BAP.")
+    }
+
+    private func fetchBapNoplOptions(noplRaw: String, hash: String) async -> [BapFormOption] {
+        let baseNopl = noplRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "\(SiapCrypto.siap3Base)/siapfb_pemeriksa/select2nopl/\(hash)"
+            : noplRaw
+        let sep = baseNopl.contains("?") ? "&" : "?"
+        let finalUrl = absolutizeSiap3(baseNopl) + "\(sep)term=&_type=query"
+        guard let (code, data, _) = try? await siap3XhrGet(urlStr: finalUrl), code == 200 else {
+            return []
+        }
+        let body = String(data: data, encoding: .utf8) ?? ""
+        return BapFormParser.parseNoplOptions(body)
+    }
+
+    private func fetchBapSignatureBytes(urlPath: String) async -> Data? {
+        let trimmed = urlPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let absUrl = absolutizeSiap3(trimmed)
+        guard let (code, data, resp) = try? await siap3XhrGet(urlStr: absUrl),
+              code == 200, data.count > 100 else {
+            return nil
+        }
+        let head = String(data: data.prefix(128), encoding: .utf8)?.lowercased() ?? ""
+        if head.contains("<!doctype html") || head.contains("<html") { return nil }
+        if let ct = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
+           ct.contains("text/html") {
+            return nil
+        }
+        return data
+    }
+
+    /// Exact port of Android Siap3WebClient.submitBapForm:
+    /// 1) Fresh login to SIAP 3.0
+    /// 2) Re-verify MyForm still available via GET /siapfb_pemeriksa/bapp_new_ekspor/{hash}
+    /// 3) POST application/x-www-form-urlencoded serialized fields (with repeated nopl[]=...)
+    /// 4) Interpret response via BapFormParser.interpretSubmitResponse
+    func submitBapForm(
+        username: String,
+        password: String,
+        fallbackEmail: String = "",
+        form: BapWebForm,
+        values: [String: String]
+    ) async throws -> BapSubmitOutcome {
+        for attempt in 0..<2 {
+            try await ensureSiap3Login(username: username, password: password, fallbackEmail: fallbackEmail, force: true)
+
+            let checkUrl = "\(SiapCrypto.siap3Base)/siapfb_pemeriksa/bapp_new_ekspor/\(form.hash)"
+            let (checkCode, checkData, checkResp) = try await siap3XhrGet(urlStr: checkUrl)
+            let checkHtml = String(data: checkData, encoding: .utf8) ?? ""
+            if isSiap3SessionExpired(response: checkResp, body: checkHtml) {
+                invalidateSiap3Session()
+                if attempt == 0 { continue }
+                throw SiapApiError.message("Gagal login ke SIAP 3.0. Periksa username dan password di Akun.")
+            }
+            guard checkCode == 200, BapFormParser.parse(html: checkHtml, hash: form.hash) != nil else {
+                throw SiapApiError.message("Formulir BAP sudah tidak tersedia di server (mungkin BAP sudah tersimpan). Muat ulang daftar.")
+            }
+
+            let submitUrlStr = absolutizeSiap3(form.submitPath)
+            guard let submitUrl = URL(string: submitUrlStr) else {
+                throw SiapApiError.invalidURL
+            }
+            var req = URLRequest(url: submitUrl)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 30
+            req.setValue(desktopUserAgent, forHTTPHeaderField: "User-Agent")
+            req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+            req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+            req.setValue("\(SiapCrypto.siap3Base)/home", forHTTPHeaderField: "Referer")
+            req.setValue("https://bcpriok.net", forHTTPHeaderField: "Origin")
+            req.httpBody = formEncode(form.serialize(values: values))
+
+            let (postData, postResp) = try await siap3Session.data(for: req)
+            let postCode = (postResp as? HTTPURLResponse)?.statusCode ?? 0
+            let postBody = String(data: postData, encoding: .utf8) ?? ""
+
+            if isSiap3SessionExpired(response: postResp, body: postBody) {
+                invalidateSiap3Session()
+                if attempt == 0 { continue }
+                throw SiapApiError.message("Sesi SIAP 3.0 berakhir saat menyimpan BAP. Silakan coba lagi.")
+            }
+
+            if (200...299).contains(postCode) || postBody.contains("SUCCESS") {
+                return BapFormParser.interpretSubmitResponse(postBody)
+            }
+            throw SiapApiError.message("Server menolak penyimpanan BAP (HTTP \(postCode))")
+        }
+        throw SiapApiError.message("Gagal menyimpan BAP.")
+    }
+
+    /// Exact port of Android HomeViewModel.fetchDocumentPhotos(kodeTiket)
+    func fetchDocumentPhotos(kodeTiket: String) async -> [OnlineImageItem]? {
+        let trimmed = kodeTiket.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let containers = (try? await fetchContainers(kodeTiket: trimmed)) ?? []
+        var nokons = containers
+            .map { $0.noContainer.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if nokons.isEmpty {
+            nokons = ["", "LCL"]
+        }
+
+        var combined: [OnlineImageItem] = []
+        var seen = Set<String>()
+        var hadSuccess = false
+
+        await withTaskGroup(of: [OnlineImageItem]?.self) { group in
+            for nokon in nokons {
+                group.addTask {
+                    try? await self.fetchImages(kodeTiket: trimmed, nokon: nokon)
+                }
+            }
+            for await batch in group {
+                guard let batch else { continue }
+                hadSuccess = true
+                for img in batch {
+                    let dedupeKey = !img.id.isEmpty ? "id:\(img.id)" : "url:\(img.urlImage)|\(img.imageHttpUrl)"
+                    if seen.insert(dedupeKey).inserted {
+                        combined.append(img)
+                    }
+                }
+            }
+        }
+        return hadSuccess ? combined : nil
+    }
+
+    /// Exact port of Android HomeViewModel.photoItemNumbersOf(list)
+    static func photoItemNumbers(from photos: [OnlineImageItem]) -> [String] {
+        let barangStep = StepOption(code: "6", label: "Foto Barang")
+        return photos.compactMap { item -> String? in
+            let ket = item.ketPraPemeriksaan.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard ket == "6" || barangStep.matches(ket) else { return nil }
+            let seri = item.seriBarang.trimmingCharacters(in: .whitespacesAndNewlines)
+            return seri.isEmpty ? nil : seri
+        }
     }
 
     // MARK: - Redist & Hold (1:1 Port of Android Siap3WebClient)

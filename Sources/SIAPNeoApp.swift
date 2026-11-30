@@ -91,6 +91,32 @@ struct SiapRootContainer: View {
                 LoginView(colors: colors)
             }
 
+            if let loadingMsg = app.globalLoadingMessage {
+                ZStack {
+                    Color.black.opacity(0.42).ignoresSafeArea()
+                    VStack(spacing: 12) {
+                        ProgressView()
+                            .tint(SiapColors.brandAmber)
+                            .scaleEffect(1.15)
+                        Text(loadingMsg)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 18)
+                    .background(Color(hex: 0x0F2638).opacity(0.96))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .stroke(SiapColors.brandAmber.opacity(0.4), lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .shadow(color: Color.black.opacity(0.35), radius: 14, y: 6)
+                    .padding(.horizontal, 36)
+                }
+                .zIndex(190)
+            }
+
             if let msg = app.toastMessage {
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle.fill")
@@ -300,6 +326,11 @@ struct SiapMainShell: View {
         }
         .sheet(isPresented: $app.showHoldSheet) {
             HoldSheetView(colors: colors)
+                .environmentObject(app)
+                .preferredColorScheme(app.themeMode.preferredColorScheme)
+        }
+        .fullScreenCover(item: $app.bapFormState) { _ in
+            BapFormScreenView(colors: colors)
                 .environmentObject(app)
                 .preferredColorScheme(app.themeMode.preferredColorScheme)
         }

@@ -128,10 +128,41 @@ struct PibDocument: Identifiable, Hashable, Codable {
         jenisKontainer.uppercased().contains("LCL")
     }
 
+    var isBap: Bool {
+        status.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("BAP") == .orderedSame
+    }
+
+    var isSelesaiPeriksa: Bool {
+        status.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("SELESAI PERIKSA") == .orderedSame
+    }
+
+    var hasMeaningfulNomorBap: Bool {
+        let s = nomorBap.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !s.isEmpty && s != "-" && s.lowercased() != "null" && s.lowercased() != "not found" && s.lowercased() != "n/a"
+    }
+
+    /// Exact port of Android PibDocument.isSudahBap()
+    var isSudahBap: Bool {
+        isBap || status.range(of: "Sudah BAP", options: .caseInsensitive) != nil || hasMeaningfulNomorBap
+    }
+
+    /// Exact port of Android PibDocument.getCanCreateBap()
+    var canCreateBap: Bool {
+        !isSudahBap && (
+            isSelesaiPeriksa
+            || status.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("BELUM BAP") == .orderedSame
+            || SiapBapStatusHelper.isLockedInspectionStatus(status)
+        )
+    }
+
+    /// Exact port of Android PibDocument.isReadOnlyActionsHidden()
+    var isReadOnlyActionsHidden: Bool {
+        isBap || isSelesaiPeriksa || SiapBapStatusHelper.isLockedInspectionStatus(status)
+    }
+
     var isSudahBapOrSelesai: Bool {
         let s = status.lowercased()
-        let hasBapNo = !nomorBap.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && nomorBap != "-" && nomorBap.lowercased() != "null"
-        return hasBapNo || s.contains("selesai") || s.contains("done") || s.contains("bap")
+        return hasMeaningfulNomorBap || s.contains("selesai") || s.contains("done") || s.contains("bap")
     }
 
     var normalizedStatusCategory: String {
@@ -198,9 +229,41 @@ struct AssignedIpItem: Identifiable, Hashable {
     let linkCetakBap: String
     let linkBuatBap: String
 
+    /// Exact port of Android AssignedIpItem.isSudahBap()
+    /// NOTE: "SELESAI PERIKSA" is NOT Sudah BAP — it is ready for Buat BAP!
     var isSudahBap: Bool {
-        let s = status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return s.contains("sudah bap") || s == "bap" || s.contains("selesai") || !linkCetakBap.isEmpty
+        let trimmed = status.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        let hasCetakLink = !linkCetakBap.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return lower.contains("sudah bap") || lower == "bap" || hasCetakLink
+    }
+
+    /// Exact port of Android AssignedIpItem.getCanCreateBap()
+    var canCreateBap: Bool {
+        !isSudahBap && SiapBapStatusHelper.isLockedInspectionStatus(status)
+    }
+
+    func withUpdatedStatus(_ newStatus: String, namaPj newNamaPj: String? = nil, linkCetakBap newLinkCetak: String? = nil) -> AssignedIpItem {
+        AssignedIpItem(
+            kodeTiket: kodeTiket,
+            noPib: noPib,
+            tglPib: tglPib,
+            importir: importir,
+            jenisDokumen: jenisDokumen,
+            jenisKontainer: jenisKontainer,
+            jumlahKontainer: jumlahKontainer,
+            tps: tps,
+            waktuIp: waktuIp,
+            status: newStatus,
+            namaPj: (newNamaPj?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? newNamaPj! : namaPj,
+            hpPj: hpPj,
+            namaPfpd: namaPfpd,
+            hpPfpd: hpPfpd,
+            atensi: atensi,
+            hashId: hashId,
+            linkCetakBap: newLinkCetak ?? linkCetakBap,
+            linkBuatBap: linkBuatBap
+        )
     }
 
     func toPibDocument() -> PibDocument {

@@ -69,6 +69,9 @@ final class AppState: ObservableObject {
     }
     @Published var barconSheetTarget: BarconFormTarget?
     @Published var submittedBarconKeys: Set<String> = []
+    @Published var bapFormState: BapFormUiState?
+    @Published var isOpeningBapForm = false
+    @Published var globalLoadingMessage: String?
 
     // Theme & UI Density (Matches Android ThemeState)
     @Published var themeMode: SiapThemeMode {
@@ -92,6 +95,7 @@ final class AppState: ObservableObject {
     private var pendingNotificationTarget: NotificationOpenRequest?
     private var lastTpsFetchAt: Date = .distantPast
     private var tpsRefreshTask: Task<Void, Never>?
+    private var bapDraftSaveTask: Task<Void, Never>?
     private var npctImporterObserver: NSObjectProtocol?
 
     var rememberedUsername: String {
@@ -310,6 +314,269 @@ final class AppState: ObservableObject {
         showToast("Dokumen BAP untuk PIB \(pib.noPib) belum tersedia di server")
     }
 
+    // MARK: - Native BAP Form Builder (1:1 Port of Android HomeViewModel BAP Orchestration)
+
+    func hasPublishedBap(for pib: PibDocument) -> Bool {
+        if pib.isSudahBap { return true }
+        return assignedIps.contains { $0.isSudahBap && SiapBapStatusHelper.matchesAssignedItem(pib: pib, assigned: $0) }
+    }
+
+    func openBapBuilder(for pib: PibDocument) {
+        let normNoPib = SiapBapStatusHelper.normalizeNumericKey(pib.noPib)
+        let matched = assignedIps.first { item in
+            SiapBapStatusHelper.normalizeNumericKey(item.noPib) == normNoPib
+                || (!pib.kodeTiket.isEmpty && item.kodeTiket.caseInsensitiveCompare(pib.kodeTiket) == .orderedSame)
+        }
+        let targetItem = matched ?? AssignedIpItem(
+            kodeTiket: pib.kodeTiket,
+            noPib: pib.noPib,
+            tglPib: pib.tglPib,
+            importir: pib.importir,
+            jenisDokumen: pib.jenisDokumen,
+            jenisKontainer: pib.jenisKontainer,
+            jumlahKontainer: "\(pib.jumlahItem) Item",
+            tps: pib.kodeTps,
+            waktuIp: pib.ipCeisa,
+            status: pib.status,
+            namaPj: pib.namaPj,
+            hpPj: pib.hpPj,
+            namaPfpd: pib.namaPfpd,
+            hpPfpd: pib.noHpPfpd,
+            atensi: pib.atensi,
+            hashId: "",
+            linkCetakBap: "",
+            linkBuatBap: ""
+        )
+        openBapBuilder(item: targetItem)
+    }
+
+    func openBapBuilder(item: AssignedIpItem) {
+        if item.isSudahBap {
+            BapDraftStore.shared.delete(kodeTiket: item.kodeTiket)
+            showToast("Dokumen ini berstatus SUDAH BAP dan tidak dapat diedit lagi")
+            return
+        }
+        if isOpeningBapForm || bapFormState != nil {
+            return
+        }
+        guard let sess = session else {
+            showToast("Silakan login terlebih dahulu")
+            return
+        }
+        let customUser = (UserDefaults.standard.string(forKey: "siapneo_siap3_user") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let customPass = UserDefaults.standard.string(forKey: "siapneo_siap3_pass") ?? ""
+        let effUser = customUser.isEmpty ? sess.username.trimmingCharacters(in: .whitespacesAndNewlines) : customUser
+        let effPass = customPass.isEmpty ? sess.password : customPass
+        if effUser.isEmpty || effPass.isEmpty {
+            showToast("Kredensial SIAP 3.0 belum diisi di menu Akun")
+            return
+        }
+
+        isOpeningBapForm = true
+        globalLoadingMessage = "Membuka formulir BAP SIAP 3.0..."
+
+        Task {
+            defer {
+                self.isOpeningBapForm = false
+                self.globalLoadingMessage = nil
+            }
+            do {
+                let form = try await SiapApiClient.shared.loadBapForm(
+                    username: sess.username,
+                    password: sess.password,
+                    fallbackEmail: sess.usernameEmail,
+                    item: item
+                )
+                let initialState = BapFormUiState(
+                    item: item,
+                    form: form,
+                    values: form.initialValues()
+                )
+                let withDraft = attachBapDraftOffer(to: initialState)
+                self.bapFormState = withDraft
+                self.updateBapPhotoCount(for: item)
+            } catch {
+                self.showToast(error.localizedDescription.isEmpty ? "Gagal membuka formulir BAP" : error.localizedDescription)
+            }
+        }
+    }
+
+    private func attachBapDraftOffer(to state: BapFormUiState) -> BapFormUiState {
+        guard let loaded = BapDraftStore.shared.load(kodeTiket: state.item.kodeTiket) else {
+            return state
+        }
+        let initial = state.form.initialValues()
+        let edited = BapDraftStore.editedValues(
+            values: loaded.values,
+            initial: initial,
+            restorable: state.restorableFieldNames
+        )
+        let hasRealDiff = edited.contains { key, val in
+            let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && val != (initial[key] ?? "")
+        }
+        if !hasRealDiff {
+            BapDraftStore.shared.delete(kodeTiket: state.item.kodeTiket)
+            return state
+        }
+        var next = state
+        next.draft = BapDraftStore.Draft(savedAtMillis: loaded.savedAtMillis, values: edited)
+        return next
+    }
+
+    private func updateBapPhotoCount(for item: AssignedIpItem) {
+        let targetKode = item.kodeTiket
+        Task {
+            let photos = await SiapApiClient.shared.fetchDocumentPhotos(kodeTiket: targetKode)
+            guard var current = self.bapFormState,
+                  current.item.kodeTiket == targetKode else { return }
+            current.photoCount = photos?.count ?? 1
+            current.photoItemNumbers = photos.map { SiapApiClient.photoItemNumbers(from: $0) } ?? []
+            self.bapFormState = current
+        }
+    }
+
+    func updateBapValue(name: String, value: String) {
+        guard var current = bapFormState, !current.isSubmitting else { return }
+        current.values[name] = value
+        bapFormState = current
+        scheduleBapDraftSave()
+    }
+
+    func applyBapDraft() {
+        guard var current = bapFormState, let draft = current.draft else { return }
+        for (k, v) in draft.values {
+            current.values[k] = v
+        }
+        current.draft = nil
+        bapFormState = current
+        scheduleBapDraftSave()
+    }
+
+    func discardBapDraft() {
+        guard var current = bapFormState else { return }
+        bapDraftSaveTask?.cancel()
+        bapDraftSaveTask = nil
+        BapDraftStore.shared.delete(kodeTiket: current.item.kodeTiket)
+        current.draft = nil
+        bapFormState = current
+    }
+
+    func closeBapBuilder() {
+        guard let current = bapFormState, !current.isSubmitting else { return }
+        bapDraftSaveTask?.cancel()
+        bapDraftSaveTask = nil
+        BapDraftStore.shared.delete(kodeTiket: current.item.kodeTiket)
+        bapFormState = nil
+    }
+
+    private func scheduleBapDraftSave() {
+        bapDraftSaveTask?.cancel()
+        bapDraftSaveTask = Task {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled,
+                  let current = self.bapFormState,
+                  current.draft == nil else { return }
+            let edited = BapDraftStore.editedValues(
+                values: current.values,
+                initial: current.form.initialValues(),
+                restorable: current.restorableFieldNames
+            )
+            BapDraftStore.shared.save(kodeTiket: current.item.kodeTiket, edited: edited)
+        }
+    }
+
+    func submitBapForm() async {
+        guard var state = bapFormState, !state.isSubmitting else { return }
+
+        // Exact client-side validations from Android HomeViewModel.submitBapForm
+        if let count = state.photoCount, count == 0 {
+            showToast("Tambahkan foto dahulu sebelum menyimpan BAP")
+            return
+        }
+        let values = state.values
+        if state.form.field("id_pelayanan") != nil {
+            let idPel = (values["id_pelayanan"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if idPel.isEmpty {
+                showToast("Data Tidak Boleh Kosong")
+                return
+            }
+        }
+        if (values["barcon"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("YA") == .orderedSame,
+           state.form.field("nopl[]") != nil {
+            if BapWebForm.splitMulti(values["nopl[]"] ?? "").isEmpty {
+                showToast("Pilih Nomor Item Barang")
+                return
+            }
+        }
+        if (values["pendampingan"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("YA") == .orderedSame {
+            let namaPendamping = (values["nama_pendamping"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if namaPendamping.isEmpty {
+                showToast("Isi Nama Pendamping")
+                return
+            }
+        }
+
+        guard let sess = session else {
+            showToast("Sesi login tidak aktif")
+            return
+        }
+
+        state.isSubmitting = true
+        bapFormState = state
+
+        do {
+            let outcome = try await SiapApiClient.shared.submitBapForm(
+                username: sess.username,
+                password: sess.password,
+                fallbackEmail: sess.usernameEmail,
+                form: state.form,
+                values: values
+            )
+
+            switch outcome {
+            case .success:
+                bapDraftSaveTask?.cancel()
+                bapDraftSaveTask = nil
+                BapDraftStore.shared.delete(kodeTiket: state.item.kodeTiket)
+
+                let namaPengurus = (values["nama_pengurus"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let targetTiket = state.item.kodeTiket
+                let targetNoPib = SiapBapStatusHelper.normalizeNumericKey(state.item.noPib)
+                assignedIps = assignedIps.map { row in
+                    let sameTiket = !targetTiket.isEmpty && row.kodeTiket.caseInsensitiveCompare(targetTiket) == .orderedSame
+                    let samePib = !targetNoPib.isEmpty && SiapBapStatusHelper.normalizeNumericKey(row.noPib) == targetNoPib
+                    if sameTiket || samePib {
+                        return row.withUpdatedStatus("Sudah BAP", namaPj: namaPengurus.isEmpty ? nil : namaPengurus)
+                    }
+                    return row
+                }
+
+                bapFormState = nil
+                showToast("Data Berhasil Disimpan")
+
+                Task {
+                    await self.loadAssignedIps(reset: true)
+                    await self.loadPibs()
+                }
+
+            case .rejected(let message):
+                if var cur = bapFormState {
+                    cur.isSubmitting = false
+                    bapFormState = cur
+                }
+                showToast(message)
+            }
+        } catch {
+            if var cur = bapFormState {
+                cur.isSubmitting = false
+                bapFormState = cur
+            }
+            showToast(error.localizedDescription.isEmpty ? "Gagal menyimpan BAP" : error.localizedDescription)
+            Task { await self.loadAssignedIps(reset: true) }
+        }
+    }
+
     var currentAppVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.19.7"
     }
@@ -414,6 +681,11 @@ final class AppState: ObservableObject {
         self.selectedPib = nil
         self.activeUploadContext = nil
         self.activeDokap = nil
+        self.bapFormState = nil
+        self.isOpeningBapForm = false
+        self.globalLoadingMessage = nil
+        self.bapDraftSaveTask?.cancel()
+        self.bapDraftSaveTask = nil
         self.activeTab = .beranda
         self.tpsRefreshTask?.cancel()
         self.tpsRefreshTask = nil
@@ -1648,6 +1920,44 @@ struct HeaderPibFclPanel: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 10)
 
+                    // Pemeriksaan Selesai Banner with "Buat BAP" pill (Exact port of Android HeaderPibFclPanel$9$1$4)
+                    if isReadyForBap {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(colors.secondary)
+                            Text("Pemeriksaan Selesai")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundStyle(colors.textPrimary)
+                            Spacer(minLength: 4)
+                            Button {
+                                app.openBapBuilder(for: pib)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "square.and.pencil")
+                                        .font(.system(size: 12, weight: .bold))
+                                    Text("Buat BAP")
+                                        .font(.system(size: 12.5, weight: .bold))
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(SiapColors.brandTeal)
+                                .foregroundStyle(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 10)
+                        .background(colors.surface)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .stroke(colors.secondary.opacity(0.45), lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .padding(.horizontal, 12)
+                    }
+
                     // Aju Barcon & Kendala/Temuan Bar (Matches Android Selesai/BAP workflow)
                     HStack(spacing: 8) {
                         let barconDone = app.isBarconSubmitted(for: pib)
@@ -1897,7 +2207,7 @@ struct HeaderPibFclPanel: View {
 
             // Sticky Bottom Action Bar (Exact port of Android PibDocumentBottomActionBar!)
             VStack(spacing: 8) {
-                // Row 1: Dokap Quick Pills (PIB | INV/PL | B/L | BAP)
+                // Row 1: Dokap Quick Pills (PIB | INV/PL | B/L | BAP or Buat BAP)
                 HStack(spacing: 6) {
                     DokapPillButton(title: "PIB", icon: "doc.text.fill", available: resolvePibUrl() != nil, colors: colors) {
                         openResolvedDoc(title: "Dokumen PIB \(pib.noPib)", url: resolvePibUrl())
@@ -1908,8 +2218,27 @@ struct HeaderPibFclPanel: View {
                     DokapPillButton(title: "B/L", icon: "ferry.fill", available: resolveBlUrl() != nil, colors: colors) {
                         openResolvedDoc(title: "B/L • \(pib.noPib)", url: resolveBlUrl())
                     }
-                    DokapPillButton(title: "BAP", icon: "checkmark.seal.fill", available: resolveBapUrl() != nil, colors: colors) {
-                        openResolvedDoc(title: "BAP • \(pib.noPib)", url: resolveBapUrl())
+                    if hasPublishedBap {
+                        DokapPillButton(title: "BAP", icon: "checkmark.seal.fill", available: true, colors: colors) {
+                            if let u = resolveBapUrl() {
+                                openResolvedDoc(title: "BAP • \(pib.noPib)", url: u)
+                            } else {
+                                Task { await app.openBapForPib(pib) }
+                            }
+                        }
+                    } else {
+                        DokapPillButton(
+                            title: "Buat BAP",
+                            icon: isReadyForBap ? "square.and.pencil" : "lock.fill",
+                            available: isReadyForBap,
+                            colors: colors
+                        ) {
+                            if isReadyForBap {
+                                app.openBapBuilder(for: pib)
+                            } else {
+                                app.showToast(SiapBapStatusHelper.bapBuilderLockedMessage(status: effectiveStatus))
+                            }
+                        }
                     }
                 }
 
@@ -2080,9 +2409,33 @@ struct HeaderPibFclPanel: View {
         return nil
     }
 
+    private var matchedAssignedIp: AssignedIpItem? {
+        app.assignedIps.first { SiapBapStatusHelper.matchesAssignedItem(pib: pib, assigned: $0) }
+    }
+
+    private var effectiveStatus: String {
+        if let m = matchedAssignedIp, !m.status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return m.status
+        }
+        return pib.status
+    }
+
+    private var hasPublishedBap: Bool {
+        resolveBapUrl() != nil || pib.isSudahBap || app.hasPublishedBap(for: pib)
+    }
+
+    private var isReadyForBap: Bool {
+        !hasPublishedBap && (
+            pib.canCreateBap
+            || (matchedAssignedIp?.canCreateBap == true)
+            || SiapBapStatusHelper.isBapBuildableStatus(effectiveStatus)
+        )
+    }
+
     private func resolveBapUrl() -> URL? {
         if let u = findInDokap(keys: ["bap", "cetak_bap"]) { return u }
         if let bap = bapUrl, let u = URL(string: bap) { return u }
+        if let link = matchedAssignedIp?.linkCetakBap, !link.isEmpty, let u = URL(string: link) { return u }
         return nil
     }
 
@@ -2113,7 +2466,9 @@ struct HeaderPibFclPanel: View {
         do {
             try await SiapApiClient.shared.updateSelesaiPeriksa(kodeTiket: pib.kodeTiket)
             app.showToast("PIB \(pib.noPib) ditandai Selesai Periksa")
-            await app.loadPibs()
+            async let pibsRefresh: Void = app.loadPibs()
+            async let ipRefresh: Void = app.loadAssignedIps(reset: true)
+            _ = await (pibsRefresh, ipRefresh)
             app.selectedPib = nil
         } catch {
             app.showToast("Gagal selesai: \(error.localizedDescription)")
@@ -4614,30 +4969,55 @@ struct AssignedIpCardView: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: "doc.richtext.fill")
                                         .font(.system(size: 11.5, weight: .bold))
-                                    Text("Lihat BAP")
+                                    Text("BAP")
                                         .font(.system(size: 11.5, weight: .bold))
                                 }
                                 .padding(.vertical, 8)
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, 11)
                                 .background(colors.primaryContainer)
                                 .foregroundStyle(colors.onPrimaryContainer)
                                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                             }
                             .buttonStyle(.plain)
-                        } else if !item.linkBuatBap.isEmpty, let u = URL(string: item.linkBuatBap) {
+                        } else if item.canCreateBap {
                             Button {
-                                UIApplication.shared.open(u)
+                                app.openBapBuilder(item: item)
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: "square.and.pencil")
                                         .font(.system(size: 11.5, weight: .bold))
-                                    Text("Isi BAP")
+                                    Text("Buat BAP")
                                         .font(.system(size: 11.5, weight: .bold))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
                                 }
                                 .padding(.vertical, 8)
                                 .padding(.horizontal, 10)
-                                .background(colors.secondary.opacity(0.18))
-                                .foregroundStyle(colors.secondary)
+                                .background(colors.secondary)
+                                .foregroundStyle(colors.onSecondary)
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Button {
+                                app.showToast("Selesaikan pemeriksaan fisik terlebih dahulu untuk membuat BAP")
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "lock.fill")
+                                        .font(.system(size: 11, weight: .bold))
+                                    Text("BAP Terkunci")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                }
+                                .padding(.vertical, 8)
+                                .padding(.horizontal, 9)
+                                .background(colors.backdrop)
+                                .foregroundStyle(colors.textSecondary)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .stroke(colors.cardBorder, lineWidth: 1)
+                                )
                                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                             }
                             .buttonStyle(.plain)
