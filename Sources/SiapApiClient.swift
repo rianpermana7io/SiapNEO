@@ -1248,13 +1248,13 @@ final class SiapApiClient {
         let digits = noPib.filter(\.isNumber)
         let query = digits.isEmpty ? kodeTiket.trimmingCharacters(in: .whitespacesAndNewlines) : digits
         guard !query.isEmpty else { return nil }
-        guard let (items, _) = try? await fetchAssignedIps(
+        guard let (items, _) = try? await fetchAssignedIpList(
             username: username,
             password: password,
             fallbackEmail: fallbackEmail,
-            query: query,
             start: 0,
-            length: 25
+            length: 25,
+            query: query
         ) else {
             return nil
         }
