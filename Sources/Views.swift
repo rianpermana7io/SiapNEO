@@ -14,11 +14,13 @@ struct BarconFormTarget: Identifiable {
     let pib: PibDocument
     let isKendalaTemuan: Bool
     var title: String { isKendalaTemuan ? "Kendala / Temuan Pemeriksaan" : "Aju Barcon" }
+    var formId: String {
+        isKendalaTemuan
+            ? BarconFormConstants.kendalaTemuanFormId
+            : BarconFormConstants.barconFormId
+    }
     var formUrl: URL {
-        let formId = isKendalaTemuan
-            ? "1FAIpQLSekG2MQzmbuTxR8d2CRs-QjqDoipBn8CRK2ptGRGv2jZqAZ0Q"
-            : "1FAIpQLSfqSZrmToIvHdus4wQ_8JNGY50MEjIkZirqM2CSbdVdIQ0zHA"
-        return URL(string: "https://docs.google.com/forms/d/e/\(formId)/viewform")!
+        BarconFormConstants.viewFormUrl(formId: formId)
     }
 }
 
@@ -221,12 +223,66 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(Array(submittedBarconKeys), forKey: "siapneo_submitted_barcons")
     }
 
+    func markBarconSubmitted(for pib: PibDocument) {
+        let key = barconKey(for: pib)
+        guard !submittedBarconKeys.contains(key) else { return }
+        submittedBarconKeys.insert(key)
+        UserDefaults.standard.set(Array(submittedBarconKeys), forKey: "siapneo_submitted_barcons")
+        showToast("Aju Barcon PIB \(pib.noPib) terekam & ditandai selesai!")
+    }
+
+    /// Exact port of Android HomeViewModel.prefillBarconAnswers PIB enrichment from headerPibList
+    private func resolvedPibForForm(_ pib: PibDocument) -> PibDocument {
+        let targetTiket = pib.kodeTiket.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetDigits = String(pib.noPib.filter(\.isNumber).drop(while: { $0 == "0" }))
+        guard let full = pibs.first(where: { doc in
+            let docTiket = doc.kodeTiket.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !targetTiket.isEmpty && !docTiket.isEmpty {
+                return docTiket.caseInsensitiveCompare(targetTiket) == .orderedSame
+            }
+            let docDigits = String(doc.noPib.filter(\.isNumber).drop(while: { $0 == "0" }))
+            return !targetDigits.isEmpty && docDigits == targetDigits
+        }) else {
+            return pib
+        }
+        func pick(_ primary: String, _ fallback: String) -> String {
+            let p = BarconPrefillEngine.cleanServerField(primary)
+            return p.isEmpty ? fallback : primary
+        }
+        return PibDocument(
+            kodeTiket: pick(pib.kodeTiket, full.kodeTiket),
+            noPib: pick(pib.noPib, full.noPib),
+            tglPib: pick(pib.tglPib, full.tglPib),
+            jenisDokumen: pick(pib.jenisDokumen, full.jenisDokumen),
+            importir: pick(pib.importir, full.importir),
+            kodeTps: pick(pib.kodeTps, full.kodeTps),
+            jenisKontainer: pick(pib.jenisKontainer, full.jenisKontainer),
+            ipCeisa: pick(pib.ipCeisa, full.ipCeisa),
+            namaPfpd: pick(pib.namaPfpd, full.namaPfpd),
+            noHpPfpd: pick(pib.noHpPfpd, full.noHpPfpd),
+            atensi: pick(pib.atensi, full.atensi),
+            namaPj: pick(pib.namaPj, full.namaPj),
+            hpPj: pick(pib.hpPj, full.hpPj),
+            nomorBap: pick(pib.nomorBap, full.nomorBap),
+            tglBap: pick(pib.tglBap, full.tglBap),
+            persentasePeriksa: pick(pib.persentasePeriksa, full.persentasePeriksa),
+            status: pick(pib.status, full.status),
+            jumlahItem: pick(pib.jumlahItem, full.jumlahItem),
+            barcon: pick(pib.barcon, full.barcon),
+            pendampingan: pick(pib.pendampingan, full.pendampingan),
+            bidangPendamping: pick(pib.bidangPendamping, full.bidangPendamping),
+            namaPendamping: pick(pib.namaPendamping, full.namaPendamping),
+            kendala: pick(pib.kendala, full.kendala),
+            cluster: pick(pib.cluster, full.cluster)
+        )
+    }
+
     func openBarconForm(for pib: PibDocument) {
-        barconSheetTarget = BarconFormTarget(pib: pib, isKendalaTemuan: false)
+        barconSheetTarget = BarconFormTarget(pib: resolvedPibForForm(pib), isKendalaTemuan: false)
     }
 
     func openKendalaTemuanForm(for pib: PibDocument) {
-        barconSheetTarget = BarconFormTarget(pib: pib, isKendalaTemuan: true)
+        barconSheetTarget = BarconFormTarget(pib: resolvedPibForForm(pib), isKendalaTemuan: true)
     }
 
     func openBapForPib(_ pib: PibDocument) async {
@@ -5415,7 +5471,7 @@ struct TpsDocumentLampiranSheet: View {
     }
 }
 
-// MARK: - Authentic Android Aju Barcon & Kendala/Temuan Sheet
+// MARK: - Authentic Android Aju Barcon & Kendala/Temuan Sheet (Auto-Prefill + Masked Google Form)
 
 struct AjuBarconFormSheet: View {
     @EnvironmentObject var app: AppState
@@ -5423,10 +5479,21 @@ struct AjuBarconFormSheet: View {
     let target: BarconFormTarget
     let colors: SiapColors
 
+    @State private var webStatus: BarconWebStatus = .loading
+    @State private var activeUrl: URL
+    @State private var reloadTrigger = 0
+    @State private var showQuickCopy = false
+
+    init(target: BarconFormTarget, colors: SiapColors) {
+        self.target = target
+        self.colors = colors
+        self._activeUrl = State(initialValue: target.formUrl)
+    }
+
     var body: some View {
         let barconDone = app.isBarconSubmitted(for: target.pib)
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(target.title)
                         .font(.system(size: 16, weight: .bold))
@@ -5437,17 +5504,32 @@ struct AjuBarconFormSheet: View {
                         .lineLimit(1)
                 }
                 Spacer()
+
                 Button {
-                    UIApplication.shared.open(target.formUrl)
+                    reloadTrigger += 1
                 } label: {
-                    Image(systemName: "safari.fill")
-                        .font(.system(size: 15, weight: .bold))
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(8)
                         .background(Color.white.opacity(0.16))
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Muat ulang dan isi otomatis")
+
+                Button {
+                    UIApplication.shared.open(activeUrl)
+                } label: {
+                    Image(systemName: "safari.fill")
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(8)
+                        .background(Color.white.opacity(0.16))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Buka formulir terisi di Safari")
 
                 Button {
                     dismiss()
@@ -5465,28 +5547,67 @@ struct AjuBarconFormSheet: View {
             .padding(14)
             .background(colors.headerGradient)
 
-            // 1-Tap Quick Copy Helper Chips for Fast Google Form Entry
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    QuickCopyChip(label: "PIB: \(target.pib.noPib)", value: target.pib.noPib, colors: colors, app: app)
-                    QuickCopyChip(label: "Tgl: \(SiapCrypto.formatDisplayDate(target.pib.tglPib))", value: SiapCrypto.formatDisplayDate(target.pib.tglPib), colors: colors, app: app)
-                    QuickCopyChip(label: "TPS: \(target.pib.kodeTps)", value: target.pib.kodeTps, colors: colors, app: app)
-                    QuickCopyChip(label: "Importir", value: target.pib.importir, colors: colors, app: app)
-                    if let sess = app.session {
-                        QuickCopyChip(label: "NIP", value: sess.nip, colors: colors, app: app)
-                        QuickCopyChip(label: "Nama", value: sess.displayName, colors: colors, app: app)
+            // Live Auto-Prefill Status Bar
+            statusBanner
+
+            // Optional 1-Tap Quick Copy Helper Chips (Collapsed by default since fields auto-fill)
+            if showQuickCopy {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        QuickCopyChip(label: "PIB: \(target.pib.noPib)", value: target.pib.noPib, colors: colors, app: app)
+                        QuickCopyChip(label: "Tgl: \(SiapCrypto.formatDisplayDate(target.pib.tglPib))", value: SiapCrypto.formatDisplayDate(target.pib.tglPib), colors: colors, app: app)
+                        QuickCopyChip(label: "TPS: \(target.pib.kodeTps)", value: target.pib.kodeTps, colors: colors, app: app)
+                        QuickCopyChip(label: "Importir", value: target.pib.importir, colors: colors, app: app)
+                        if let sess = app.session {
+                            QuickCopyChip(label: "NIP", value: sess.nip, colors: colors, app: app)
+                            QuickCopyChip(label: "Nama", value: sess.displayName, colors: colors, app: app)
+                        }
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-            }
-            .background(colors.surface)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(colors.divider).frame(height: 0.75)
+                .background(colors.surface)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(colors.divider).frame(height: 0.75)
+                }
             }
 
-            SiapWebView(url: target.formUrl)
+            ZStack {
+                BarconGoogleFormWebView(
+                    formId: target.formId,
+                    pib: target.pib,
+                    session: app.session,
+                    isKendalaTemuan: target.isKendalaTemuan,
+                    isDark: colors.isDark,
+                    reloadTrigger: reloadTrigger,
+                    status: $webStatus,
+                    activeUrl: $activeUrl
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if webStatus == .applyingPrefill {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                            .tint(colors.primaryAction)
+                            .scaleEffect(1.1)
+                        Text("Mengisi kolom formulir otomatis...")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(colors.textPrimary)
+                        Text("Sesuai format SIAP NEO Android")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(colors.textSecondary)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
+                    .background(colors.surface.opacity(0.96))
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(colors.cardBorder, lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.2), radius: 12, y: 4)
+                }
+            }
 
             if !target.isKendalaTemuan {
                 HStack(spacing: 10) {
@@ -5506,6 +5627,115 @@ struct AjuBarconFormSheet: View {
                     Rectangle().fill(colors.divider).frame(height: 0.75)
                 }
             }
+        }
+        .onChange(of: webStatus) { newStatus in
+            if newStatus == .submitted {
+                if target.isKendalaTemuan {
+                    app.showToast("Laporan Kendala/Temuan berhasil dikirim ke Google Form!")
+                } else {
+                    app.markBarconSubmitted(for: target.pib)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusBanner: some View {
+        HStack(spacing: 8) {
+            switch webStatus {
+            case .loading, .applyingPrefill:
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(colors.primaryAction)
+                Text(webStatus == .applyingPrefill ? "Mengisi kolom otomatis..." : "Memuat formulir Google...")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(colors.textSecondary)
+                    .lineLimit(1)
+            case .needsGoogleLogin:
+                Image(systemName: "person.badge.key.fill")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(colors.warning)
+                Text("Login Gmail sekali — kolom Barcon terisi otomatis setelah masuk")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(colors.textPrimary)
+                    .lineLimit(2)
+            case .prefilled(let fields, let userEmail):
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(colors.success)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Otomatis terisi: \(fields.joined(separator: ", "))")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(colors.textPrimary)
+                        .lineLimit(1)
+                    let hint = target.isKendalaTemuan
+                        ? "Tinggal pilih jenis laporan & lengkapi detail"
+                        : "Tinggal cek lokasi & upload foto, lalu Kirim"
+                    Text(userEmail.isEmpty ? hint : "\(hint) • \(userEmail)")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(colors.textSecondary)
+                        .lineLimit(1)
+                }
+            case .readyNoPrefill:
+                Image(systemName: "doc.text.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(colors.secondary)
+                Text("Formulir siap — gunakan tombol Salin jika perlu")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(colors.textSecondary)
+                    .lineLimit(1)
+            case .submitted:
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundStyle(colors.success)
+                Text("Terkirim! Jawaban Anda telah direkam Google Form.")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(colors.success)
+                    .lineLimit(1)
+            case .closed(let msg):
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(colors.danger)
+                Text(msg)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(colors.danger)
+                    .lineLimit(2)
+            case .error(let msg):
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(colors.danger)
+                Text(msg)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(colors.danger)
+                    .lineLimit(2)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    showQuickCopy.toggle()
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: showQuickCopy ? "chevron.up" : "doc.on.doc")
+                        .font(.system(size: 10, weight: .bold))
+                    Text(showQuickCopy ? "Sembunyi" : "Salin")
+                        .font(.system(size: 10.5, weight: .bold))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(colors.primaryContainer)
+                .foregroundStyle(colors.onPrimaryContainer)
+                .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(colors.surface)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(colors.divider).frame(height: 0.75)
         }
     }
 }
