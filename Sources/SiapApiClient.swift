@@ -933,10 +933,21 @@ final class SiapApiClient {
                 }
 
                 // Fallback: parse HTML <tr><td> rows
-                let rowMatches = matches(pattern: #"<tr[^>]*>(.*?)</tr>"#, in: body)
+                func extractRegexCaptures(pattern: String, in text: String) -> [String] {
+                    guard let rx = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLinesSeparators]) else {
+                        return []
+                    }
+                    let ns = text as NSString
+                    return rx.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m in
+                        guard m.numberOfRanges > 1 else { return nil }
+                        let r = m.range(at: 1)
+                        return r.location != NSNotFound ? ns.substring(with: r) : nil
+                    }
+                }
+                let rowMatches = extractRegexCaptures(pattern: #"<tr[^>]*>(.*?)</tr>"#, in: body)
                 var entries: [PendokHistoryEntry] = []
                 for tr in rowMatches {
-                    let tds = matches(pattern: #"<td[^>]*>(.*?)</td>"#, in: tr).map { stripHtml($0) }
+                    let tds = extractRegexCaptures(pattern: #"<td[^>]*>(.*?)</td>"#, in: tr).map { stripHtml($0) }
                     if tds.count >= 2 {
                         let waktu = tds[0]
                         let status = tds[1]

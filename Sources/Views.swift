@@ -7938,664 +7938,29 @@ struct UserTabView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            V2TonalTopBar(
-                title: "Pengaturan Akun",
-                subtitle: "SIAP NEO v\(app.currentAppVersion)",
-                colors: colors,
-                onBack: { dismiss() },
-                trailing: {
-                    Button {
-                        activeUserSheet = .about
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "info.circle")
-                                .font(.system(size: 11.5, weight: .bold))
-                            Text("Tentang")
-                                .font(.system(size: 11.5, weight: .bold))
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(colors.primaryContainer)
-                        .foregroundStyle(colors.onPrimaryContainer)
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            )
+            userTopBar
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    // 1. Compact Profile Hero Card
-                    HStack(spacing: 13) {
-                        SiapUserAvatarBadge(session: app.session, size: 58)
+                    profileHeroCard
 
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(app.session?.displayName ?? "-")
-                                .font(.system(size: 16, weight: .heavy, design: .rounded))
-                                .foregroundStyle(.white)
-                                .lineLimit(2)
-                            Text("NIP \(app.session?.nip ?? "-")")
-                                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                                .foregroundStyle(SiapColors.brandAmber)
-                            if let jab = app.session?.jabatan, !jab.isEmpty {
-                                Text(jab)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(SiapColors.hintOnNavy)
-                                    .lineLimit(1)
-                            }
-                            if let email = app.session?.usernameEmail, !email.isEmpty {
-                                Text(email)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Color.white.opacity(0.76))
-                                    .lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(14)
-                    .background(colors.cardGradient)
-                    .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                    .padding(.top, 10)
-
-                    // 2. TAMPILAN
                     v2SectionHeader("TAMPILAN")
-                    VStack(alignment: .leading, spacing: 11) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Mode Tema").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(colors.textSecondary)
-                            HStack(spacing: 7) {
-                                ForEach(SiapThemeMode.allCases) { mode in
-                                    let active = app.themeMode == mode
-                                    Button {
-                                        app.themeMode = mode
-                                    } label: {
-                                        Text(mode.label)
-                                            .font(.system(size: 12, weight: .bold))
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 8.5)
-                                            .background(active ? colors.primaryAction : colors.surfaceElevated)
-                                            .foregroundStyle(active ? colors.onPrimaryAction : colors.textPrimary)
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                    .stroke(active ? colors.primaryAction : colors.cardBorder, lineWidth: 1)
-                                            )
-                                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
+                    appearanceCard
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Kepadatan Kartu").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(colors.textSecondary)
-                            HStack(spacing: 7) {
-                                ForEach(SiapUiDensity.allCases) { d in
-                                    let active = app.uiDensity == d
-                                    Button {
-                                        app.uiDensity = d
-                                    } label: {
-                                        Text(d.label)
-                                            .font(.system(size: 12, weight: .bold))
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 8.5)
-                                            .background(active ? colors.primaryAction : colors.surfaceElevated)
-                                            .foregroundStyle(active ? colors.onPrimaryAction : colors.textPrimary)
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                    .stroke(active ? colors.primaryAction : colors.cardBorder, lineWidth: 1)
-                                            )
-                                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-                    .padding(13)
-                    .background(colors.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                    // 3. LAYANAN (Template WA, TTD PPF, SIAP 3.0)
                     v2SectionHeader("LAYANAN")
-                    VStack(spacing: 0) {
-                        v2MenuRow(
-                            icon: "text.bubble.fill",
-                            iconColor: Color(hex: 0x16A34A),
-                            title: "Template WhatsApp",
-                            subtitle: "Atur format pesan PJ & PFPD + {Nama} pengirim",
-                            badge: nil
-                        ) {
-                            activeUserSheet = .waTemplates
-                        }
+                    servicesCard
 
-                        Divider().overlay(colors.divider).padding(.leading, 48)
-
-                        // TTD PPF compact inline row + preview
-                        VStack(alignment: .leading, spacing: 9) {
-                            HStack(spacing: 10) {
-                                Image(systemName: "signature")
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundStyle(colors.primaryAction)
-                                    .frame(width: 30, height: 30)
-                                    .background(colors.primaryContainer)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                                VStack(alignment: .leading, spacing: 1.5) {
-                                    Text("Tanda Tangan Pemeriksa (TTD PPF)")
-                                        .font(.system(size: 13.5, weight: .bold))
-                                        .foregroundStyle(colors.textPrimary)
-                                    Text("Digunakan otomatis pada dokumen BAP")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(colors.textSecondary)
-                                }
-                                Spacer()
-                                Button {
-                                    activeUserSheet = .ttdPpf
-                                } label: {
-                                    Text("Ubah")
-                                        .font(.system(size: 11.5, weight: .bold))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(colors.primaryAction)
-                                        .foregroundStyle(colors.onPrimaryAction)
-                                        .clipShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color.white)
-                                    .frame(height: 92)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(colors.cardBorder, lineWidth: 1)
-                                    )
-
-                                if let nip = app.session?.nip, !nip.isEmpty,
-                                   let url = URL(string: "\(SiapCrypto.ttdPpfAssetsBase)/\(SiapCrypto.sanitizeToken(nip)).png?v=\(ttdCacheBust)") {
-                                    AsyncImage(url: url) { phase in
-                                        switch phase {
-                                        case .success(let img):
-                                            img.resizable().scaledToFit()
-                                                .frame(maxHeight: 74)
-                                                .padding(8)
-                                        case .empty:
-                                            ProgressView().tint(SiapColors.brandNavy)
-                                        case .failure:
-                                            Text("Belum ada tanda tangan tersimpan")
-                                                .font(.system(size: 11.5, weight: .medium))
-                                                .foregroundStyle(Color.gray)
-                                        @unknown default:
-                                            EmptyView()
-                                        }
-                                    }
-                                    .id(ttdCacheBust)
-                                } else {
-                                    Text("Belum ada tanda tangan tersimpan")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .foregroundStyle(Color.gray)
-                                }
-                            }
-                        }
-                        .padding(13)
-
-                        Divider().overlay(colors.divider).padding(.leading, 48)
-
-                        // Collapsible Kredensial SIAP 3.0
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) { showSiap3Fields.toggle() }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "key.fill")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(colors.secondary)
-                                    .frame(width: 30, height: 30)
-                                    .background(colors.secondary.opacity(0.14))
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                VStack(alignment: .leading, spacing: 1.5) {
-                                    Text("Kredensial SIAP 3.0 (Lampiran & BAP)")
-                                        .font(.system(size: 13.5, weight: .bold))
-                                        .foregroundStyle(colors.textPrimary)
-                                    Text(siap3User.isEmpty ? "Otomatis mengikuti akun login SIAP NEO" : "Akun kustom: \(siap3User)")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(colors.textSecondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Image(systemName: showSiap3Fields ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(colors.textHint)
-                            }
-                            .padding(13)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        if showSiap3Fields {
-                            VStack(alignment: .leading, spacing: 9) {
-                                Text("Kosongkan jika sama dengan akun login SIAP NEO. Isi manual hanya jika akun web SIAP 3.0 berbeda.")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(colors.textHint)
-
-                                TextField("Username / NIP SIAP 3.0 (opsional)", text: $siap3User)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(colors.textPrimary)
-                                    .padding(10)
-                                    .background(colors.surfaceElevated)
-                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-                                SecureField("Password SIAP 3.0 (opsional)", text: $siap3Pass)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(colors.textPrimary)
-                                    .padding(10)
-                                    .background(colors.surfaceElevated)
-                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-                                HStack(spacing: 8) {
-                                    SiapOutlinedButton("Simpan", icon: "checkmark", color: colors.secondary) {
-                                        UserDefaults.standard.set(siap3User.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "siapneo_siap3_user")
-                                        UserDefaults.standard.set(siap3Pass, forKey: "siapneo_siap3_pass")
-                                        SiapApiClient.shared.invalidateSiap3Session()
-                                        app.showToast("Kredensial SIAP 3.0 disimpan")
-                                    }
-                                    SiapFilledButton(
-                                        isTestingSiap3 ? "Menguji..." : "Tes Login",
-                                        icon: "key.fill",
-                                        bg: colors.primaryAction,
-                                        fg: colors.onPrimaryAction,
-                                        isLoading: isTestingSiap3
-                                    ) {
-                                        UserDefaults.standard.set(siap3User.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "siapneo_siap3_user")
-                                        UserDefaults.standard.set(siap3Pass, forKey: "siapneo_siap3_pass")
-                                        Task {
-                                            isTestingSiap3 = true
-                                            defer { isTestingSiap3 = false }
-                                            do {
-                                                try await SiapApiClient.shared.ensureSiap3Login(
-                                                    username: app.session?.username ?? "",
-                                                    password: app.session?.password ?? "",
-                                                    fallbackEmail: app.session?.usernameEmail ?? "",
-                                                    force: true
-                                                )
-                                                app.showToast("Login SIAP 3.0 Berhasil! Lampiran siap dibuka.")
-                                            } catch {
-                                                app.showToast("SIAP 3.0 gagal: \(error.localizedDescription)")
-                                            }
-                                        }
-                                    }
-                                    .disabled(isTestingSiap3)
-                                }
-                            }
-                            .padding(.horizontal, 13)
-                            .padding(.bottom, 13)
-                        }
-                    }
-                    .background(colors.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                    // 4. PRINTER SMART CARD (V2 Inline Clipboard Parser + Quick Test)
                     v2SectionHeader("PRINTER KANTOR (SIAP PRINT)")
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            HStack(spacing: 8) {
-                                Image(systemName: "printer.filled.and.paper")
-                                    .font(.system(size: 14.5, weight: .bold))
-                                    .foregroundStyle(SiapColors.brandAmber)
-                                Text("Server SIAP Print")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(colors.textPrimary)
-                            }
-                            Spacer()
-                            V2StatusChip(
-                                text: printerConfig.isConfigured ? "TERKONFIGURASI" : "BELUM DIATUR",
-                                tone: printerConfig.isConfigured ? .proses : .pending,
-                                colors: colors
-                            )
-                        }
+                    printerSmartCard
 
-                        if printerConfig.isConfigured {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Mode: \(printerConfig.mode.label)")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(colors.textSecondary)
-                                if let first = printerConfig.candidateBaseUrls().first {
-                                    Text(first.url)
-                                        .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundStyle(colors.textPrimary)
-                                        .lineLimit(1)
-                                }
-                                if !printerConfig.printerName.isEmpty {
-                                    Text("Printer: \(printerConfig.printerName)")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(colors.textHint)
-                                }
-                            }
-                        } else {
-                            Text("Salin alamat Funnel, Tailscale, atau IP LAN dari PC SIAP Print lalu ketuk Tempel Alamat di bawah.")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(colors.textHint)
-                        }
-
-                        if let statusTxt = printerStatusText {
-                            HStack(spacing: 6) {
-                                Image(systemName: printerStatusOk ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(printerStatusOk ? colors.success : colors.danger)
-                                Text(statusTxt)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(printerStatusOk ? colors.success : colors.danger)
-                                    .lineLimit(2)
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background((printerStatusOk ? colors.success : colors.danger).opacity(0.11))
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-
-                        HStack(spacing: 8) {
-                            SiapOutlinedButton("Tempel Alamat", icon: "doc.on.clipboard", color: colors.secondary) {
-                                pasteSmartPrinterAddress()
-                            }
-                            if printerConfig.isConfigured {
-                                SiapOutlinedButton(isTestingPrinter ? "Uji..." : "Tes Koneksi", icon: "bolt.horizontal.circle", color: SiapColors.brandAmber) {
-                                    Task { await quickTestPrinter() }
-                                }
-                                .disabled(isTestingPrinter)
-                            }
-                        }
-
-                        SiapFilledButton(
-                            "Pengaturan Lengkap Printer",
-                            icon: "printer.fill",
-                            bg: colors.primaryAction,
-                            fg: colors.onPrimaryAction
-                        ) {
-                            activeUserSheet = .printer
-                        }
-                    }
-                    .padding(13)
-                    .background(colors.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                    // 5. PERANGKAT (Izin & Notifikasi + Diagnostik)
                     v2SectionHeader("PERANGKAT")
-                    VStack(spacing: 0) {
-                        v2MenuRow(
-                            icon: notifManager.isNotificationEnabled ? "bell.badge.fill" : "bell.slash.fill",
-                            iconColor: notifManager.isNotificationEnabled && notifManager.isSystemPermissionGranted ? SiapColors.brandAmber : colors.textHint,
-                            title: "Notifikasi & Izin Perangkat",
-                            subtitle: notifManager.isNotificationEnabled
-                                ? "Aktif • Kamera, Lokasi, Galeri & Latar"
-                                : "Notifikasi dibisukan • Kelola 5 izin perangkat",
-                            badge: notifManager.permissionBadgeLabel
-                        ) {
-                            activeUserSheet = .permissions
-                        }
+                    deviceCard
 
-                        HStack(spacing: 8) {
-                            SiapOutlinedButton(
-                                isCheckingNewDocs ? "Memeriksa..." : "Cek Dokumen",
-                                icon: "arrow.triangle.2.circlepath",
-                                color: colors.secondary
-                            ) {
-                                Task {
-                                    isCheckingNewDocs = true
-                                    defer { isCheckingNewDocs = false }
-                                    _ = await app.checkNewDocsOnce(manual: true)
-                                }
-                            }
-                            .disabled(isCheckingNewDocs)
-
-                            SiapFilledButton(
-                                isSendingTestNotif ? "Mengirim..." : "Tes Notifikasi",
-                                icon: "bell.badge",
-                                bg: colors.primaryAction,
-                                fg: colors.onPrimaryAction,
-                                isLoading: isSendingTestNotif
-                            ) {
-                                Task {
-                                    isSendingTestNotif = true
-                                    defer { isSendingTestNotif = false }
-                                    let sent = await notifManager.sendTestNotification(samplePib: app.pibs.first)
-                                    if sent {
-                                        app.showToast("Notifikasi tes dikirim! Tahan banner untuk aksi Buka PIB / Hubungi PJ.")
-                                    } else {
-                                        app.showToast("Izin notifikasi belum diizinkan — buka Pengaturan iPhone")
-                                        notifManager.openSystemNotificationSettings()
-                                    }
-                                }
-                            }
-                            .disabled(isSendingTestNotif)
-                        }
-                        .padding(.horizontal, 13)
-                        .padding(.bottom, 12)
-
-                        Divider().overlay(colors.divider).padding(.leading, 48)
-
-                        // Diagnostik Koneksi
-                        VStack(alignment: .leading, spacing: 9) {
-                            HStack {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "network")
-                                        .font(.system(size: 14, weight: .bold))
-                                        .foregroundStyle(colors.primaryAction)
-                                        .frame(width: 30, height: 30)
-                                        .background(colors.primaryContainer)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    Text("Diagnostik Koneksi Server")
-                                        .font(.system(size: 13.5, weight: .bold))
-                                        .foregroundStyle(colors.textPrimary)
-                                }
-                                Spacer()
-                                Button {
-                                    Task { await runDiagnostics() }
-                                } label: {
-                                    Text(isTestingDiag ? "Menguji..." : "Uji Server")
-                                        .font(.system(size: 11.5, weight: .bold))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(colors.primaryContainer)
-                                        .foregroundStyle(colors.onPrimaryContainer)
-                                        .clipShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(isTestingDiag)
-                            }
-
-                            if !diagResults.isEmpty {
-                                ForEach(diagResults, id: \.0) { name, ok, detail in
-                                    HStack {
-                                        Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                            .foregroundStyle(ok ? colors.success : colors.danger)
-                                        Text(name)
-                                            .font(.system(size: 12.5, weight: .semibold))
-                                            .foregroundStyle(colors.textPrimary)
-                                        Spacer()
-                                        Text(detail)
-                                            .font(.system(size: 11, design: .monospaced))
-                                            .foregroundStyle(colors.textSecondary)
-                                    }
-                                }
-                            }
-                        }
-                        .padding(13)
-                    }
-                    .background(colors.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .task {
-                        await notifManager.refreshSystemStatus()
-                    }
-
-                    // 6. LAINNYA (Versi & Update OTA, Yang Baru, Panduan, Cache, Tab Manual PIB)
                     v2SectionHeader("LAINNYA")
-                    VStack(spacing: 0) {
-                        v2MenuRow(
-                            icon: "sparkles",
-                            iconColor: SiapColors.brandAmber,
-                            title: "Yang Baru di v2.0.0",
-                            subtitle: "Daftar lengkap pembaruan antarmuka & fitur v2",
-                            badge: "v2.0"
-                        ) {
-                            activeUserSheet = .whatsNew
-                        }
+                    moreCard
 
-                        Divider().overlay(colors.divider).padding(.leading, 48)
-
-                        v2MenuRow(
-                            icon: "book.pages.fill",
-                            iconColor: colors.primaryAction,
-                            title: "Panduan Awal SIAP NEO v2",
-                            subtitle: "Putar ulang 8 slide pengenalan fitur v2.0",
-                            badge: nil
-                        ) {
-                            dismiss()
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                CoachMarkStore.shared.replayMigrationStory()
-                            }
-                        }
-
-                        Divider().overlay(colors.divider).padding(.leading, 48)
-
-                        v2MenuRow(
-                            icon: "arrow.counterclockwise.circle.fill",
-                            iconColor: colors.secondary,
-                            title: "Ulangi Panduan Tab",
-                            subtitle: "Tampilkan kembali petunjuk interaktif di tiap tab",
-                            badge: nil
-                        ) {
-                            CoachMarkStore.shared.resetAllTabs()
-                            app.showToast("Panduan tab direset — akan tampil saat berpindah tab")
-                        }
-
-                        Divider().overlay(colors.divider).padding(.leading, 48)
-
-                        v2MenuRow(
-                            icon: "externaldrive.fill",
-                            iconColor: colors.primaryAction,
-                            title: "Penyimpanan & Cache",
-                            subtitle: offlineStore.items.isEmpty
-                                ? "Kelola cache PDF dokumen & foto sementara"
-                                : "\(offlineStore.items.count) foto offline tersimpan di perangkat",
-                            badge: offlineStore.items.isEmpty ? nil : "\(offlineStore.items.count) Offline"
-                        ) {
-                            activeUserSheet = .storage
-                        }
-
-                        Divider().overlay(colors.divider).padding(.leading, 48)
-
-                        Toggle(isOn: $uiPrefs.showManualPibTab) {
-                            HStack(spacing: 10) {
-                                Image(systemName: "doc.text.fill")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(colors.textSecondary)
-                                    .frame(width: 30, height: 30)
-                                    .background(colors.surfaceElevated)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                VStack(alignment: .leading, spacing: 1.5) {
-                                    Text("Tab Manual PIB")
-                                        .font(.system(size: 13.5, weight: .bold))
-                                        .foregroundStyle(colors.textPrimary)
-                                    Text("Tampilkan tab input PIB manual di bilah bawah")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(colors.textSecondary)
-                                }
-                            }
-                        }
-                        .tint(colors.primaryAction)
-                        .padding(13)
-                    }
-                    .background(colors.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                    // 7. PEMBARUAN OTOMATIS (TrollStore 1-Tap OTA — iOS Native Exclusive)
                     v2SectionHeader("PEMBARUAN OTOMATIS (TROLLSTORE)")
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("Versi Terpasang")
-                                .font(.system(size: 13.5, weight: .bold))
-                                .foregroundStyle(colors.textPrimary)
-                            Spacer()
-                            Text("v\(app.currentAppVersion) (Build \(app.currentAppBuild))")
-                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                                .foregroundStyle(colors.secondary)
-                        }
-
-                        HStack(spacing: 6) {
-                            Image(systemName: app.isTrollStoreUrlSchemeReady ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(app.isTrollStoreUrlSchemeReady ? colors.success : colors.warningBoxText)
-                            Text(app.isTrollStoreUrlSchemeReady
-                                 ? "TrollStore 1-Tap Siap (URL Scheme Aktif)"
-                                 : "Aktifkan URL Scheme di TrollStore → Settings untuk 1-Tap Update")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(app.isTrollStoreUrlSchemeReady ? colors.success : colors.warningBoxText)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(app.isTrollStoreUrlSchemeReady ? colors.success.opacity(0.14) : colors.warningBoxBg)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                        Toggle(isOn: $app.autoCheckUpdates) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Cek Update Otomatis")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(colors.textPrimary)
-                                Text(app.lastUpdateCheckText.isEmpty
-                                     ? "Otomatis cek server update setiap buka aplikasi"
-                                     : "Server update aktif • \(app.lastUpdateCheckText)")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(colors.textHint)
-                            }
-                        }
-                        .tint(colors.secondary)
-
-                        HStack(spacing: 8) {
-                            SiapOutlinedButton(
-                                app.isCheckingUpdate ? "Memeriksa..." : "Cek Sekarang",
-                                icon: "arrow.triangle.2.circlepath",
-                                color: colors.secondary
-                            ) {
-                                Task { await app.checkForAppUpdate(silent: false, force: true) }
-                            }
-                            .disabled(app.isCheckingUpdate)
-
-                            SiapFilledButton(
-                                app.availableUpdate != nil ? "Update v\(app.availableUpdate!.remoteVersion)" : "Install Latest",
-                                icon: "arrow.down.circle.fill",
-                                bg: colors.primaryAction,
-                                fg: colors.onPrimaryAction
-                            ) {
-                                if app.availableUpdate != nil {
-                                    app.showUpdatePromptSheet = true
-                                } else {
-                                    let info = AppUpdateInfo(
-                                        remoteVersion: app.currentAppVersion,
-                                        remoteBuild: app.currentAppBuild,
-                                        ipaDownloadUrl: "https://github.com/rianpermana7io/SiapNEO/releases/download/latest/SIAPNeo-iOS.ipa",
-                                        ipaSizeBytes: 0,
-                                        publishedAt: "",
-                                        notes: "",
-                                        mandatory: false
-                                    )
-                                    app.triggerTrollStoreUpdate(info)
-                                }
-                            }
-                        }
-                    }
-                    .padding(13)
-                    .background(colors.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    otaUpdateCard
 
                     // Logout Button
                     SiapOutlinedButton(
@@ -8620,37 +7985,7 @@ struct UserTabView: View {
         .sheet(item: $activeUserSheet, onDismiss: {
             printerConfig = PrinterConnectionConfig.load()
         }) { sheet in
-            switch sheet {
-            case .printer:
-                PrinterSettingsSheet(colors: colors)
-                    .environmentObject(app)
-                    .preferredColorScheme(app.themeMode.preferredColorScheme)
-            case .ttdPpf:
-                TtdPpfModalSheet(colors: colors) {
-                    ttdCacheBust = UUID().uuidString
-                }
-                .environmentObject(app)
-                .preferredColorScheme(app.themeMode.preferredColorScheme)
-            case .waTemplates:
-                WaTemplateEditorSheet(colors: colors)
-                    .environmentObject(app)
-                    .preferredColorScheme(app.themeMode.preferredColorScheme)
-            case .permissions:
-                SetupPhonePermissionsSheet(colors: colors)
-                    .environmentObject(app)
-                    .environmentObject(notifManager)
-                    .preferredColorScheme(app.themeMode.preferredColorScheme)
-            case .storage:
-                StorageAndBackupSheet(colors: colors)
-                    .environmentObject(app)
-                    .preferredColorScheme(app.themeMode.preferredColorScheme)
-            case .about:
-                AboutSiapNeoV2Sheet(colors: colors)
-                    .preferredColorScheme(app.themeMode.preferredColorScheme)
-            case .whatsNew:
-                WhatsNewV2Sheet(colors: colors)
-                    .preferredColorScheme(app.themeMode.preferredColorScheme)
-            }
+            userSheetContent(sheet)
         }
         .alert("Keluar Akun?", isPresented: $showLogoutConfirm) {
             Button("Batal", role: .cancel) {}
@@ -8661,6 +7996,708 @@ struct UserTabView: View {
         } message: {
             Text("Anda yakin ingin keluar dari akun SIAP NEO?")
         }
+    }
+
+    @ViewBuilder
+    private func userSheetContent(_ sheet: UserSheet) -> some View {
+        switch sheet {
+        case .printer:
+            PrinterSettingsSheet(colors: colors)
+                .environmentObject(app)
+                .preferredColorScheme(app.themeMode.preferredColorScheme)
+        case .ttdPpf:
+            TtdPpfModalSheet(colors: colors) {
+                ttdCacheBust = UUID().uuidString
+            }
+            .environmentObject(app)
+            .preferredColorScheme(app.themeMode.preferredColorScheme)
+        case .waTemplates:
+            WaTemplateEditorSheet(colors: colors)
+                .environmentObject(app)
+                .preferredColorScheme(app.themeMode.preferredColorScheme)
+        case .permissions:
+            SetupPhonePermissionsSheet(colors: colors)
+                .environmentObject(app)
+                .environmentObject(notifManager)
+                .preferredColorScheme(app.themeMode.preferredColorScheme)
+        case .storage:
+            StorageAndBackupSheet(colors: colors)
+                .environmentObject(app)
+                .preferredColorScheme(app.themeMode.preferredColorScheme)
+        case .about:
+            AboutSiapNeoV2Sheet(colors: colors)
+                .preferredColorScheme(app.themeMode.preferredColorScheme)
+        case .whatsNew:
+            WhatsNewV2Sheet(colors: colors)
+                .preferredColorScheme(app.themeMode.preferredColorScheme)
+        }
+    }
+
+    private var userTopBar: some View {
+        V2TonalTopBar(
+            title: "Pengaturan Akun",
+            subtitle: "SIAP NEO v\(app.currentAppVersion)",
+            colors: colors,
+            onBack: { dismiss() },
+            trailing: {
+                Button {
+                    activeUserSheet = .about
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "info.circle")
+                            .font(.system(size: 11.5, weight: .bold))
+                        Text("Tentang")
+                            .font(.system(size: 11.5, weight: .bold))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(colors.primaryContainer)
+                    .foregroundStyle(colors.onPrimaryContainer)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        )
+    }
+
+    private var profileHeroCard: some View {
+        HStack(spacing: 13) {
+            SiapUserAvatarBadge(session: app.session, size: 58)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(app.session?.displayName ?? "-")
+                    .font(.system(size: 16, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                Text("NIP \(app.session?.nip ?? "-")")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundStyle(SiapColors.brandAmber)
+                if let jab = app.session?.jabatan, !jab.isEmpty {
+                    Text(jab)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(SiapColors.hintOnNavy)
+                        .lineLimit(1)
+                }
+                if let email = app.session?.usernameEmail, !email.isEmpty {
+                    Text(email)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.76))
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(colors.cardGradient)
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .padding(.top, 10)
+    }
+
+    private var appearanceCard: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Mode Tema").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(colors.textSecondary)
+                HStack(spacing: 7) {
+                    ForEach(SiapThemeMode.allCases) { mode in
+                        let active = app.themeMode == mode
+                        Button {
+                            app.themeMode = mode
+                        } label: {
+                            Text(mode.label)
+                                .font(.system(size: 12, weight: .bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8.5)
+                                .background(active ? colors.primaryAction : colors.surfaceElevated)
+                                .foregroundStyle(active ? colors.onPrimaryAction : colors.textPrimary)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .stroke(active ? colors.primaryAction : colors.cardBorder, lineWidth: 1)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Kepadatan Kartu").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(colors.textSecondary)
+                HStack(spacing: 7) {
+                    ForEach(SiapUiDensity.allCases) { d in
+                        let active = app.uiDensity == d
+                        Button {
+                            app.uiDensity = d
+                        } label: {
+                            Text(d.label)
+                                .font(.system(size: 12, weight: .bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8.5)
+                                .background(active ? colors.primaryAction : colors.surfaceElevated)
+                                .foregroundStyle(active ? colors.onPrimaryAction : colors.textPrimary)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .stroke(active ? colors.primaryAction : colors.cardBorder, lineWidth: 1)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(13)
+        .background(colors.surface)
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var servicesCard: some View {
+        VStack(spacing: 0) {
+            v2MenuRow(
+                icon: "text.bubble.fill",
+                iconColor: Color(hex: 0x16A34A),
+                title: "Template WhatsApp",
+                subtitle: "Atur format pesan PJ & PFPD + {Nama} pengirim",
+                badge: nil
+            ) {
+                activeUserSheet = .waTemplates
+            }
+
+            Divider().overlay(colors.divider).padding(.leading, 48)
+
+            ttdPpfSection
+
+            Divider().overlay(colors.divider).padding(.leading, 48)
+
+            siap3CredentialsSection
+        }
+        .background(colors.surface)
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var ttdPpfSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 10) {
+                Image(systemName: "signature")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(colors.primaryAction)
+                    .frame(width: 30, height: 30)
+                    .background(colors.primaryContainer)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text("Tanda Tangan Pemeriksa (TTD PPF)")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(colors.textPrimary)
+                    Text("Digunakan otomatis pada dokumen BAP")
+                        .font(.system(size: 11))
+                        .foregroundStyle(colors.textSecondary)
+                }
+                Spacer()
+                Button {
+                    activeUserSheet = .ttdPpf
+                } label: {
+                    Text("Ubah")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(colors.primaryAction)
+                        .foregroundStyle(colors.onPrimaryAction)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.white)
+                    .frame(height: 92)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(colors.cardBorder, lineWidth: 1)
+                    )
+
+                if let nip = app.session?.nip, !nip.isEmpty,
+                   let url = URL(string: "\(SiapCrypto.ttdPpfAssetsBase)/\(SiapCrypto.sanitizeToken(nip)).png?v=\(ttdCacheBust)") {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let img):
+                            img.resizable().scaledToFit()
+                                .frame(maxHeight: 74)
+                                .padding(8)
+                        case .empty:
+                            ProgressView().tint(SiapColors.brandNavy)
+                        case .failure:
+                            Text("Belum ada tanda tangan tersimpan")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color.gray)
+                        @unknown default:
+                            EmptyView()
+                        }
+                    }
+                    .id(ttdCacheBust)
+                } else {
+                    Text("Belum ada tanda tangan tersimpan")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.gray)
+                }
+            }
+        }
+        .padding(13)
+    }
+
+    private var siap3CredentialsSection: some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { showSiap3Fields.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "key.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(colors.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(colors.secondary.opacity(0.14))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("Kredensial SIAP 3.0 (Lampiran & BAP)")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(colors.textPrimary)
+                        Text(siap3User.isEmpty ? "Otomatis mengikuti akun login SIAP NEO" : "Akun kustom: \(siap3User)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(colors.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: showSiap3Fields ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(colors.textHint)
+                }
+                .padding(13)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showSiap3Fields {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("Kosongkan jika sama dengan akun login SIAP NEO. Isi manual hanya jika akun web SIAP 3.0 berbeda.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(colors.textHint)
+
+                    TextField("Username / NIP SIAP 3.0 (opsional)", text: $siap3User)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(size: 13))
+                        .foregroundStyle(colors.textPrimary)
+                        .padding(10)
+                        .background(colors.surfaceElevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                    SecureField("Password SIAP 3.0 (opsional)", text: $siap3Pass)
+                        .font(.system(size: 13))
+                        .foregroundStyle(colors.textPrimary)
+                        .padding(10)
+                        .background(colors.surfaceElevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                    HStack(spacing: 8) {
+                        SiapOutlinedButton("Simpan", icon: "checkmark", color: colors.secondary) {
+                            UserDefaults.standard.set(siap3User.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "siapneo_siap3_user")
+                            UserDefaults.standard.set(siap3Pass, forKey: "siapneo_siap3_pass")
+                            SiapApiClient.shared.invalidateSiap3Session()
+                            app.showToast("Kredensial SIAP 3.0 disimpan")
+                        }
+                        SiapFilledButton(
+                            isTestingSiap3 ? "Menguji..." : "Tes Login",
+                            icon: "key.fill",
+                            bg: colors.primaryAction,
+                            fg: colors.onPrimaryAction,
+                            isLoading: isTestingSiap3
+                        ) {
+                            UserDefaults.standard.set(siap3User.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "siapneo_siap3_user")
+                            UserDefaults.standard.set(siap3Pass, forKey: "siapneo_siap3_pass")
+                            Task {
+                                isTestingSiap3 = true
+                                defer { isTestingSiap3 = false }
+                                do {
+                                    try await SiapApiClient.shared.ensureSiap3Login(
+                                        username: app.session?.username ?? "",
+                                        password: app.session?.password ?? "",
+                                        fallbackEmail: app.session?.usernameEmail ?? "",
+                                        force: true
+                                    )
+                                    app.showToast("Login SIAP 3.0 Berhasil! Lampiran siap dibuka.")
+                                } catch {
+                                    app.showToast("SIAP 3.0 gagal: \(error.localizedDescription)")
+                                }
+                            }
+                        }
+                        .disabled(isTestingSiap3)
+                    }
+                }
+                .padding(.horizontal, 13)
+                .padding(.bottom, 13)
+            }
+        }
+    }
+
+    private var printerSmartCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                HStack(spacing: 8) {
+                    Image(systemName: "printer.filled.and.paper")
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundStyle(SiapColors.brandAmber)
+                    Text("Server SIAP Print")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(colors.textPrimary)
+                }
+                Spacer()
+                V2StatusChip(
+                    text: printerConfig.isConfigured ? "TERKONFIGURASI" : "BELUM DIATUR",
+                    tone: printerConfig.isConfigured ? .proses : .pending,
+                    colors: colors
+                )
+            }
+
+            if printerConfig.isConfigured {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Mode: \(printerConfig.mode.label)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(colors.textSecondary)
+                    if let first = printerConfig.candidateBaseUrls().first {
+                        Text(first.url)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(colors.textPrimary)
+                            .lineLimit(1)
+                    }
+                    if !printerConfig.printerName.isEmpty {
+                        Text("Printer: \(printerConfig.printerName)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(colors.textHint)
+                    }
+                }
+            } else {
+                Text("Salin alamat Funnel, Tailscale, atau IP LAN dari PC SIAP Print lalu ketuk Tempel Alamat di bawah.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(colors.textHint)
+            }
+
+            if let statusTxt = printerStatusText {
+                HStack(spacing: 6) {
+                    Image(systemName: printerStatusOk ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(printerStatusOk ? colors.success : colors.danger)
+                    Text(statusTxt)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(printerStatusOk ? colors.success : colors.danger)
+                        .lineLimit(2)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background((printerStatusOk ? colors.success : colors.danger).opacity(0.11))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            HStack(spacing: 8) {
+                SiapOutlinedButton("Tempel Alamat", icon: "doc.on.clipboard", color: colors.secondary) {
+                    pasteSmartPrinterAddress()
+                }
+                if printerConfig.isConfigured {
+                    SiapOutlinedButton(isTestingPrinter ? "Uji..." : "Tes Koneksi", icon: "bolt.horizontal.circle", color: SiapColors.brandAmber) {
+                        Task { await quickTestPrinter() }
+                    }
+                    .disabled(isTestingPrinter)
+                }
+            }
+
+            SiapFilledButton(
+                "Pengaturan Lengkap Printer",
+                icon: "printer.fill",
+                bg: colors.primaryAction,
+                fg: colors.onPrimaryAction
+            ) {
+                activeUserSheet = .printer
+            }
+        }
+        .padding(13)
+        .background(colors.surface)
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var deviceCard: some View {
+        VStack(spacing: 0) {
+            v2MenuRow(
+                icon: notifManager.isNotificationEnabled ? "bell.badge.fill" : "bell.slash.fill",
+                iconColor: notifManager.isNotificationEnabled && notifManager.isSystemPermissionGranted ? SiapColors.brandAmber : colors.textHint,
+                title: "Notifikasi & Izin Perangkat",
+                subtitle: notifManager.isNotificationEnabled
+                    ? "Aktif • Kamera, Lokasi, Galeri & Latar"
+                    : "Notifikasi dibisukan • Kelola 5 izin perangkat",
+                badge: notifManager.permissionBadgeLabel
+            ) {
+                activeUserSheet = .permissions
+            }
+
+            HStack(spacing: 8) {
+                SiapOutlinedButton(
+                    isCheckingNewDocs ? "Memeriksa..." : "Cek Dokumen",
+                    icon: "arrow.triangle.2.circlepath",
+                    color: colors.secondary
+                ) {
+                    Task {
+                        isCheckingNewDocs = true
+                        defer { isCheckingNewDocs = false }
+                        _ = await app.checkNewDocsOnce(manual: true)
+                    }
+                }
+                .disabled(isCheckingNewDocs)
+
+                SiapFilledButton(
+                    isSendingTestNotif ? "Mengirim..." : "Tes Notifikasi",
+                    icon: "bell.badge",
+                    bg: colors.primaryAction,
+                    fg: colors.onPrimaryAction,
+                    isLoading: isSendingTestNotif
+                ) {
+                    Task {
+                        isSendingTestNotif = true
+                        defer { isSendingTestNotif = false }
+                        let sent = await notifManager.sendTestNotification(samplePib: app.pibs.first)
+                        if sent {
+                            app.showToast("Notifikasi tes dikirim! Tahan banner untuk aksi Buka PIB / Hubungi PJ.")
+                        } else {
+                            app.showToast("Izin notifikasi belum diizinkan — buka Pengaturan iPhone")
+                            notifManager.openSystemNotificationSettings()
+                        }
+                    }
+                }
+                .disabled(isSendingTestNotif)
+            }
+            .padding(.horizontal, 13)
+            .padding(.bottom, 12)
+
+            Divider().overlay(colors.divider).padding(.leading, 48)
+
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    HStack(spacing: 10) {
+                        Image(systemName: "network")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(colors.primaryAction)
+                            .frame(width: 30, height: 30)
+                            .background(colors.primaryContainer)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        Text("Diagnostik Koneksi Server")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(colors.textPrimary)
+                    }
+                    Spacer()
+                    Button {
+                        Task { await runDiagnostics() }
+                    } label: {
+                        Text(isTestingDiag ? "Menguji..." : "Uji Server")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(colors.primaryContainer)
+                            .foregroundStyle(colors.onPrimaryContainer)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isTestingDiag)
+                }
+
+                if !diagResults.isEmpty {
+                    ForEach(diagResults, id: \.0) { name, ok, detail in
+                        HStack {
+                            Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .foregroundStyle(ok ? colors.success : colors.danger)
+                            Text(name)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(colors.textPrimary)
+                            Spacer()
+                            Text(detail)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(colors.textSecondary)
+                        }
+                    }
+                }
+            }
+            .padding(13)
+        }
+        .background(colors.surface)
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .task {
+            await notifManager.refreshSystemStatus()
+        }
+    }
+
+    private var moreCard: some View {
+        VStack(spacing: 0) {
+            v2MenuRow(
+                icon: "sparkles",
+                iconColor: SiapColors.brandAmber,
+                title: "Yang Baru di v2.0.0",
+                subtitle: "Daftar lengkap pembaruan antarmuka & fitur v2",
+                badge: "v2.0"
+            ) {
+                activeUserSheet = .whatsNew
+            }
+
+            Divider().overlay(colors.divider).padding(.leading, 48)
+
+            v2MenuRow(
+                icon: "book.pages.fill",
+                iconColor: colors.primaryAction,
+                title: "Panduan Awal SIAP NEO v2",
+                subtitle: "Putar ulang 8 slide pengenalan fitur v2.0",
+                badge: nil
+            ) {
+                dismiss()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    CoachMarkStore.shared.replayMigrationStory()
+                }
+            }
+
+            Divider().overlay(colors.divider).padding(.leading, 48)
+
+            v2MenuRow(
+                icon: "arrow.counterclockwise.circle.fill",
+                iconColor: colors.secondary,
+                title: "Ulangi Panduan Tab",
+                subtitle: "Tampilkan kembali petunjuk interaktif di tiap tab",
+                badge: nil
+            ) {
+                CoachMarkStore.shared.resetAllTabs()
+                app.showToast("Panduan tab direset — akan tampil saat berpindah tab")
+            }
+
+            Divider().overlay(colors.divider).padding(.leading, 48)
+
+            v2MenuRow(
+                icon: "externaldrive.fill",
+                iconColor: colors.primaryAction,
+                title: "Penyimpanan & Cache",
+                subtitle: offlineStore.items.isEmpty
+                    ? "Kelola cache PDF dokumen & foto sementara"
+                    : "\(offlineStore.items.count) foto offline tersimpan di perangkat",
+                badge: offlineStore.items.isEmpty ? nil : "\(offlineStore.items.count) Offline"
+            ) {
+                activeUserSheet = .storage
+            }
+
+            Divider().overlay(colors.divider).padding(.leading, 48)
+
+            Toggle(isOn: $uiPrefs.showManualPibTab) {
+                HStack(spacing: 10) {
+                    Image(systemName: "doc.text.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(colors.textSecondary)
+                        .frame(width: 30, height: 30)
+                        .background(colors.surfaceElevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("Tab Manual PIB")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(colors.textPrimary)
+                        Text("Tampilkan tab input PIB manual di bilah bawah")
+                            .font(.system(size: 11))
+                            .foregroundStyle(colors.textSecondary)
+                    }
+                }
+            }
+            .tint(colors.primaryAction)
+            .padding(13)
+        }
+        .background(colors.surface)
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var otaUpdateCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Versi Terpasang")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundStyle(colors.textPrimary)
+                Spacer()
+                Text("v\(app.currentAppVersion) (Build \(app.currentAppBuild))")
+                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(colors.secondary)
+            }
+
+            HStack(spacing: 6) {
+                Image(systemName: app.isTrollStoreUrlSchemeReady ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(app.isTrollStoreUrlSchemeReady ? colors.success : colors.warningBoxText)
+                Text(app.isTrollStoreUrlSchemeReady
+                     ? "TrollStore 1-Tap Siap (URL Scheme Aktif)"
+                     : "Aktifkan URL Scheme di TrollStore → Settings untuk 1-Tap Update")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(app.isTrollStoreUrlSchemeReady ? colors.success : colors.warningBoxText)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(app.isTrollStoreUrlSchemeReady ? colors.success.opacity(0.14) : colors.warningBoxBg)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            Toggle(isOn: $app.autoCheckUpdates) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Cek Update Otomatis")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(colors.textPrimary)
+                    Text(app.lastUpdateCheckText.isEmpty
+                         ? "Otomatis cek server update setiap buka aplikasi"
+                         : "Server update aktif • \(app.lastUpdateCheckText)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(colors.textHint)
+                }
+            }
+            .tint(colors.secondary)
+
+            HStack(spacing: 8) {
+                SiapOutlinedButton(
+                    app.isCheckingUpdate ? "Memeriksa..." : "Cek Sekarang",
+                    icon: "arrow.triangle.2.circlepath",
+                    color: colors.secondary
+                ) {
+                    Task { await app.checkForAppUpdate(silent: false, force: true) }
+                }
+                .disabled(app.isCheckingUpdate)
+
+                SiapFilledButton(
+                    app.availableUpdate != nil ? "Update v\(app.availableUpdate!.remoteVersion)" : "Install Latest",
+                    icon: "arrow.down.circle.fill",
+                    bg: colors.primaryAction,
+                    fg: colors.onPrimaryAction
+                ) {
+                    if app.availableUpdate != nil {
+                        app.showUpdatePromptSheet = true
+                    } else {
+                        let info = AppUpdateInfo(
+                            remoteVersion: app.currentAppVersion,
+                            remoteBuild: app.currentAppBuild,
+                            ipaDownloadUrl: "https://github.com/rianpermana7io/SiapNEO/releases/download/latest/SIAPNeo-iOS.ipa",
+                            ipaSizeBytes: 0,
+                            publishedAt: "",
+                            notes: "",
+                            mandatory: false
+                        )
+                        app.triggerTrollStoreUpdate(info)
+                    }
+                }
+            }
+        }
+        .padding(13)
+        .background(colors.surface)
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func v2SectionHeader(_ title: String) -> some View {
@@ -8768,7 +8805,7 @@ struct UserTabView: View {
             let probe = await SiapPrinterApiClient.shared.probeWithLatency(baseUrl: c.url)
             if probe.ok {
                 printerStatusOk = true
-                printerStatusText = "Terhubung via \(c.label) • \(probe.message)"
+                printerStatusText = "Terhubung via \(c.mode.label) • \(probe.message)"
                 return
             }
         }
