@@ -934,11 +934,11 @@ final class SiapApiClient {
 
                 // Fallback: parse HTML <tr><td> rows
                 func extractRegexCaptures(pattern: String, in text: String) -> [String] {
-                    guard let rx = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLinesSeparators]) else {
+                    guard let rx = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else {
                         return []
                     }
                     let ns = text as NSString
-                    return rx.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m in
+                    return rx.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { (m: NSTextCheckingResult) -> String? in
                         guard m.numberOfRanges > 1 else { return nil }
                         let r = m.range(at: 1)
                         return r.location != NSNotFound ? ns.substring(with: r) : nil

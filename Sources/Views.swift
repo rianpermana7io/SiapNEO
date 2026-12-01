@@ -8573,7 +8573,7 @@ struct UserTabView: View {
                 subtitle: "Tampilkan kembali petunjuk interaktif di tiap tab",
                 badge: nil
             ) {
-                CoachMarkStore.shared.resetAllTabs()
+                CoachMarkStore.shared.resetAllTours()
                 app.showToast("Panduan tab direset — akan tampil saat berpindah tab")
             }
 
