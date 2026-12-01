@@ -114,6 +114,7 @@ private struct TpsCategorySegment: Identifiable {
 struct TpsTabView: View {
     @EnvironmentObject var app: AppState
     let colors: SiapColors
+    var forcedSource: TpsSource? = nil
 
     @State private var selectedCategoryIndex: Int = 0
     @State private var searchQuery: String = ""
@@ -125,7 +126,14 @@ struct TpsTabView: View {
 
     @State private var lampiranTarget: TpsLampiranTarget?
 
-    private var source: TpsSource { app.activeTpsSource }
+    private var source: TpsSource { forcedSource ?? app.activeTpsSource }
+    private var originTab: SiapBottomTab {
+        switch source {
+        case .graha: return .graha
+        case .npct: return .npct
+        case .tpsl: return .tpsl
+        }
+    }
     private var snapshot: TpsMonitorSnapshot { app.tpsSnapshot }
     private var isSearchVisible: Bool { isSearchExpanded || !searchQuery.isEmpty }
 
@@ -241,10 +249,12 @@ struct TpsTabView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 1. Terminal Source Selector Strip (Graha | NPCT1 | TPSL)
-            terminalSwitcherBar
+            // 1. Terminal Source Selector Strip (only shown when not locked to a dedicated v2 tab)
+            if forcedSource == nil {
+                terminalSwitcherBar
+            }
 
-            // 2. Top Controls Container (Matches Android TpsMonitoringHubScreen header stack)
+            // 2. Top Controls Container (Matches Android v2 TpsMonitoringHubScreen header stack)
             VStack(spacing: 5) {
                 if showNpctImporterWarning {
                     npctImporterWarningBanner
@@ -280,10 +290,13 @@ struct TpsTabView: View {
             contentScrollArea
         }
         .background(colors.backdrop)
-        .onChange(of: app.activeTpsSource) { _ in
+        .onChange(of: source) { _ in
             selectedCategoryIndex = 0
         }
         .task {
+            if let forced = forcedSource {
+                app.activeTpsSource = forced
+            }
             await app.refreshTpsMonitoring(force: false)
         }
         .sheet(item: $lampiranTarget) { target in
@@ -516,7 +529,7 @@ struct TpsTabView: View {
                                 },
                                 onSearchBrowse: {
                                     let q = TpsRowKit.cleanServerField(item.noPib, fallback: item.noContainer)
-                                    app.searchPibInBrowse(query: q, fromTps: true)
+                                    app.searchPibInBrowse(query: q, fromTps: true, origin: originTab)
                                 },
                                 onOpenLampiran: {
                                     lampiranTarget = TpsLampiranTarget(
@@ -554,7 +567,7 @@ struct TpsTabView: View {
                                 },
                                 onSearchBrowse: {
                                     let q = TpsRowKit.cleanServerField(item.noPib, fallback: item.noContainer)
-                                    app.searchPibInBrowse(query: q, fromTps: true)
+                                    app.searchPibInBrowse(query: q, fromTps: true, origin: originTab)
                                 },
                                 onOpenLampiran: {
                                     lampiranTarget = TpsLampiranTarget(
@@ -592,7 +605,7 @@ struct TpsTabView: View {
                                 },
                                 onSearchBrowse: {
                                     let q = TpsRowKit.cleanServerField(item.noPib, fallback: item.importir)
-                                    app.searchPibInBrowse(query: q, fromTps: true)
+                                    app.searchPibInBrowse(query: q, fromTps: true, origin: originTab)
                                 },
                                 onOpenLampiran: {
                                     lampiranTarget = TpsLampiranTarget(
@@ -728,7 +741,7 @@ private struct TpsCompactRibbonBarView<SortOption: Hashable>: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     if let c20 = count20, let c40 = count40 {
-                        Text("20': \(c20)")
+                        Text("20ft: \(c20)")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(colors.isDark ? Color(hex: 0x38BDF8) : Color(hex: 0xE0F7FA))
                             .padding(.horizontal, 6)
@@ -736,7 +749,7 @@ private struct TpsCompactRibbonBarView<SortOption: Hashable>: View {
                             .background(SiapColors.brandTeal.opacity(0.30))
                             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
 
-                        Text("40': \(c40)")
+                        Text("40ft: \(c40)")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(colors.isDark ? Color(hex: 0x93C5FD) : Color(hex: 0xE3F2FD))
                             .padding(.horizontal, 6)
@@ -793,12 +806,12 @@ private struct TpsCompactRibbonBarView<SortOption: Hashable>: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(colors.isDark ? colors.surfaceElevated : SiapColors.brandNavy)
+        .background(colors.commandBarBg)
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(colors.isDark ? colors.cardBorder : Color.clear, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -952,6 +965,38 @@ private struct TpsRowStatusChip: View {
     }
 }
 
+private struct TpsSwissLeftColumn: View {
+    let status: String?
+    let label: String
+    let value: String
+    let colors: SiapColors
+
+    var body: some View {
+        let display = TpsRowKit.cleanServerField(value, fallback: "-")
+        let finalDisplay = display.isEmpty ? "-" : display
+        let accent = TpsRowKit.locationAccentColor(finalDisplay, isDark: colors.isDark)
+        let isShort = finalDisplay.count <= 6
+
+        VStack(spacing: 3.5) {
+            if let st = status, !st.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                TpsRowStatusChip(status: st, colors: colors)
+            }
+            VStack(spacing: 1) {
+                TpsRowCapsLabel(text: label, colors: colors)
+                Text(finalDisplay)
+                    .font(.system(size: isShort ? 15 : 11.5, weight: .heavy, design: .rounded))
+                    .foregroundStyle(accent)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+            }
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 3)
+        .frame(width: 74)
+    }
+}
+
 private struct TpsRowSearchButton: View {
     let accessibilityText: String
     let colors: SiapColors
@@ -960,11 +1005,11 @@ private struct TpsRowSearchButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(colors.onPrimaryContainer)
-                .frame(width: 46, height: 46)
+                .frame(width: 44, height: 44)
                 .background(colors.primaryContainer)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityText)
@@ -1094,7 +1139,7 @@ private struct TpsMonitorCardShell<Content: View>: View {
     }
 }
 
-// MARK: - TpsContainerRow (Shared by GrahaCard & NpctCard)
+// MARK: - TpsContainerRow (V2 3-Column Swiss Row Layout for Graha & NPCT)
 
 private struct TpsContainerRow: View {
     let lokasi: String
@@ -1113,7 +1158,7 @@ private struct TpsContainerRow: View {
         let showSearch = !cleanPib.isEmpty && cleanPib != "N/A" && cleanPib != "-"
 
         HStack(alignment: .center, spacing: 0) {
-            TpsLocationBox(label: "LOKASI", value: lokasi, colors: colors)
+            TpsSwissLeftColumn(status: status, label: "LOKASI", value: lokasi, colors: colors)
 
             Spacer().frame(width: 6)
 
@@ -1124,14 +1169,13 @@ private struct TpsContainerRow: View {
 
             Spacer().frame(width: 10)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 2.5) {
                 TpsFlowLayout(horizontalSpacing: 6, verticalSpacing: 2) {
                     Text(noContainer.trimmingCharacters(in: .whitespacesAndNewlines))
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 14.5, weight: .heavy, design: .monospaced))
                         .foregroundStyle(colors.textPrimary)
                         .lineLimit(1)
                     TpsSizeChip(size: size, colors: colors)
-                    TpsRowStatusChip(status: status, colors: colors)
                 }
 
                 TpsPibLine(noPib: cleanPib, formattedDate: formattedDate, colors: colors)
@@ -1312,7 +1356,13 @@ private struct TpslCardView: View {
 
         TpsMonitorCardShell(isMyTask: item.isMyTask, colors: colors, onTapMyTask: onOpenPib) {
             HStack(alignment: .center, spacing: 0) {
-                TpsLocationBox(label: "TPS", value: item.lokasi, colors: colors)
+                let leftBadge: String? = {
+                    let k = item.keputusan.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !k.isEmpty && k != "-" { return k }
+                    let c = item.cluster.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return (!c.isEmpty && c != "-") ? c : nil
+                }()
+                TpsSwissLeftColumn(status: leftBadge, label: "TPS", value: item.lokasi, colors: colors)
 
                 Spacer().frame(width: 6)
 

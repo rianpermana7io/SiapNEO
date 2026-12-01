@@ -45,13 +45,7 @@ enum SiapCrypto {
     }
 
     static func formatDisplayDate(_ raw: String) -> String {
-        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty || t.lowercased() == "null" || t == "-" { return "-" }
-        let parts = t.split(separator: "-")
-        if parts.count == 3 && parts[0].count == 4 {
-            return "\(parts[2])-\(parts[1])-\(parts[0])"
-        }
-        return t
+        PibDateFormat.displayPibDate(raw)
     }
 
     static func buildInspectionFileName(
@@ -236,6 +230,7 @@ final class SiapApiClient {
             guard let sess = UserSession.fromPipeResponse(trimmed, username: u, password: p) else {
                 throw SiapApiError.message("Format data akun tidak valid dari server SIAP.")
             }
+            WaTemplatesStore.shared.syncSessionSenderName(sess.namaPemeriksa)
             return sess
         }
 
@@ -260,18 +255,16 @@ final class SiapApiClient {
             }
         }
 
-        // Exact port of Android SiapApiClient$getHomescreenPibFromDetail$2:
+        // Exact port of Android v2.0.0 SiapApiClient$getHomescreenPibFromDetail$2:
         // 1) Fetch detailkontainer_nip
-        // 2) Exclude completed rows (BAP / SELESAI PERIKSA) so empty completed stubs never flood Beranda
-        // 3) Enrich each remaining unique active PIB via browse_data(nip, noPib) for full Importir/TPS/PFPD/PJ
+        // 2) Filter active rows with unified isFinishedForBerandaStatus
+        // 3) Enrich each unique active PIB via browse_data(nip, noPib) + 5-tier selectMatchingActivePib
+        // 4) Filter final list with unified isFinishedForBeranda(doc, allContainers)
         let lorong = try await fetchDetailKontainerNip(nip: cleanNip)
+        let activeContainers = lorong.filter { !SiapV2BerandaFilter.isFinishedForBerandaStatus($0.status) }
         var seenPibs = Set<String>()
         var activeNoPibs: [String] = []
-        for row in lorong {
-            let stUpper = row.status.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-            if stUpper == "BAP" || stUpper == "SELESAI PERIKSA" || stUpper.contains("BAP") || stUpper.contains("SELESAI") {
-                continue
-            }
+        for row in activeContainers {
             let pibNum = row.noPib.trimmingCharacters(in: .whitespacesAndNewlines)
             if pibNum.isEmpty || pibNum == "-" || seenPibs.contains(pibNum) { continue }
             seenPibs.insert(pibNum)
@@ -288,11 +281,15 @@ final class SiapApiClient {
             for noPib in activeNoPibs {
                 group.addTask {
                     let found = (try? await self.browsePibData(nip: cleanNip, noPib: noPib)) ?? []
-                    return found.first
+                    return SiapV2BerandaFilter.selectMatchingActivePib(
+                        noPib: noPib,
+                        activeContainers: activeContainers,
+                        candidates: found
+                    )
                 }
             }
             for await item in group {
-                if let doc = item {
+                if let doc = item, !SiapV2BerandaFilter.isFinishedForBeranda(doc, instruksiList: lorong) {
                     enriched.append(doc)
                 }
             }
@@ -880,6 +877,78 @@ final class SiapApiClient {
                 ))
             }
             return out
+        }
+        return []
+    }
+
+    /// Exact port of Android v2 Siap3WebClient.fetchPendokHistory (/pendok_mk/get_history + /pendok_mk/riwayat fallback)
+    func fetchPendokHistory(username: String, password: String, fallbackEmail: String = "", kodePelayanan: String) async throws -> [PendokHistoryEntry] {
+        let cleanKode = kodePelayanan.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanKode.isEmpty else { return [] }
+
+        for attempt in 0..<2 {
+            try await ensureSiap3Login(username: username, password: password, fallbackEmail: fallbackEmail, force: attempt > 0)
+            let paths = ["/pendok_mk/get_history", "/pendok_mk/riwayat"]
+            for (pIdx, path) in paths.enumerated() {
+                guard let url = URL(string: "\(SiapCrypto.siap3Base)\(path)") else { continue }
+                var req = URLRequest(url: url)
+                req.httpMethod = "POST"
+                req.setValue(desktopUserAgent, forHTTPHeaderField: "User-Agent")
+                req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+                req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+                req.setValue("\(SiapCrypto.siap3Base)/pendok_mk", forHTTPHeaderField: "Referer")
+                req.httpBody = formEncode([("kode_pelayanan", cleanKode), ("id", cleanKode)])
+
+                let (data, resp) = try await siap3Session.data(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                let body = String(data: data, encoding: .utf8) ?? ""
+                if isSiap3SessionExpired(response: resp, body: body) {
+                    invalidateSiap3Session()
+                    if attempt == 0 { break }
+                    throw SiapApiError.message("Sesi SIAP 3.0 berakhir.")
+                }
+                if code == 404 && pIdx == 0 { continue }
+                guard (200...299).contains(code) else {
+                    throw SiapApiError.message("Server SIAP 3.0 menjawab HTTP \(code)")
+                }
+
+                // Try JSON first
+                if let parsed = try? JSONSerialization.jsonObject(with: data) {
+                    var arr: [[String: Any]] = []
+                    if let direct = parsed as? [[String: Any]] {
+                        arr = direct
+                    } else if let obj = parsed as? [String: Any] {
+                        arr = (obj["data"] as? [[String: Any]]) ?? (obj["rows"] as? [[String: Any]]) ?? []
+                    }
+                    if !arr.isEmpty {
+                        return arr.map { item in
+                            PendokHistoryEntry(
+                                waktu: cleanField(item, "waktu", fallback: cleanField(item, "tgl", fallback: cleanField(item, "created_at", fallback: "-"))),
+                                status: cleanField(item, "status", fallback: cleanField(item, "uraian", fallback: cleanField(item, "nama_status", fallback: "-"))),
+                                petugas: cleanField(item, "petugas", fallback: cleanField(item, "pelaku", fallback: cleanField(item, "nama", fallback: ""))),
+                                keterangan: cleanField(item, "keterangan", fallback: cleanField(item, "catatan", fallback: ""))
+                            )
+                        }
+                    }
+                }
+
+                // Fallback: parse HTML <tr><td> rows
+                let rowMatches = matches(pattern: #"<tr[^>]*>(.*?)</tr>"#, in: body)
+                var entries: [PendokHistoryEntry] = []
+                for tr in rowMatches {
+                    let tds = matches(pattern: #"<td[^>]*>(.*?)</td>"#, in: tr).map { stripHtml($0) }
+                    if tds.count >= 2 {
+                        let waktu = tds[0]
+                        let status = tds[1]
+                        let petugas = tds.count > 2 ? tds[2] : ""
+                        let ket = tds.count > 3 ? tds[3] : ""
+                        if !status.isEmpty && status != "-" {
+                            entries.append(PendokHistoryEntry(waktu: waktu, status: status, petugas: petugas, keterangan: ket))
+                        }
+                    }
+                }
+                if !entries.isEmpty { return entries }
+            }
         }
         return []
     }

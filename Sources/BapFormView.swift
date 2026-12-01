@@ -9,6 +9,7 @@ struct BapFormScreenView: View {
 
     @State private var showConfirmSave = false
     @State private var showConfirmClose = false
+    @State private var isDataDokumenExpanded = false
 
     private var saveButtonRed: Color {
         colors.isDark ? Color(hex: 0xDA3226) : Color(hex: 0xB7281C)
@@ -24,7 +25,7 @@ struct BapFormScreenView: View {
                 let hasPihak = grouped.contains(where: { $0.section == .pihak })
 
                 VStack(spacing: 0) {
-                    // Top Header Bar (Matches Android BapFormScreen header)
+                    // V2 Flat Tonal Top Header Bar + Photo Count Chip
                     headerBar(state: state)
 
                     // Scrollable Form Body
@@ -40,20 +41,13 @@ struct BapFormScreenView: View {
                                 )
                             }
 
-                            // Section 1: Data Dokumen (Auto-filled from SIAP 3.0)
-                            BapFormSectionCard(
-                                number: 1,
-                                title: "Data Dokumen",
-                                subtitle: "Diisi otomatis dari SIAP 3.0",
-                                colors: colors
-                            ) {
-                                dataDokumenContent(state: state)
-                            }
+                            // V2 Collapsible 1-Line Data Dokumen Strip
+                            collapsibleDataDokumenStrip(state: state)
 
-                            // Dynamic Sections (2...N)
+                            // Dynamic Sections (1...N)
                             ForEach(Array(grouped.enumerated()), id: \.element.id) { idx, group in
                                 BapFormSectionCard(
-                                    number: idx + 2,
+                                    number: idx + 1,
                                     title: group.section.title,
                                     subtitle: group.section.subtitle,
                                     colors: colors
@@ -65,7 +59,7 @@ struct BapFormScreenView: View {
                             // Fallback Tanda Tangan section if PIHAK section wasn't present
                             if !hasPihak {
                                 BapFormSectionCard(
-                                    number: grouped.count + 2,
+                                    number: grouped.count + 1,
                                     title: "Tanda Tangan",
                                     subtitle: "Ditampilkan dari SIAP 3.0",
                                     colors: colors
@@ -148,70 +142,94 @@ struct BapFormScreenView: View {
         .interactiveDismissDisabled(true)
     }
 
-    // MARK: - Header Bar
+    // MARK: - V2 Flat Tonal Header Bar + Photo Count Chip
 
     @ViewBuilder
     private func headerBar(state: BapFormUiState) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(state.form.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Input BAP" : state.form.title)
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-
-                Text("PIB \(state.item.noPib) • \(state.item.importir)")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.9))
-                    .lineLimit(1)
-
-                if let count = state.photoCount, count == 0 {
-                    Text("Tambahkan foto dahulu")
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundStyle(Color(hex: 0x991B1B))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color(hex: 0xFEE2E2))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .padding(.top, 2)
-                } else if state.photoCount == nil {
-                    HStack(spacing: 6) {
-                        ProgressView()
-                            .tint(.white)
-                            .scaleEffect(0.7)
-                        Text("Memeriksa foto pemeriksaan...")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.88))
-                    }
-                    .padding(.top, 2)
-                }
-            }
-
-            Spacer(minLength: 4)
-
-            Button {
+        let titleText = state.form.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Input BAP" : state.form.title
+        V2TonalTopBar(
+            title: titleText,
+            subtitle: "PIB \(state.item.noPib)",
+            colors: colors,
+            onBack: {
                 guard !state.isSubmitting else { return }
                 showConfirmClose = true
+            },
+            trailing: {
+                if let count = state.photoCount {
+                    if count == 0 {
+                        V2StatusChip(text: "0 Foto • Tambah dulu", tone: .siap, colors: colors)
+                    } else {
+                        V2StatusChip(text: "✓ \(count) Foto", tone: .proses, colors: colors)
+                    }
+                } else {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(colors.textSecondary)
+                        Text("Cek foto...")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(colors.textSecondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(colors.surfaceElevated)
+                    .clipShape(Capsule())
+                }
+            }
+        )
+    }
+
+    // MARK: - V2 Collapsible 1-Line Data Dokumen Summary Strip
+
+    @ViewBuilder
+    private func collapsibleDataDokumenStrip(state: BapFormUiState) -> some View {
+        let rawNoPib = (state.values["nomor_pib"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let noPib = rawNoPib.isEmpty ? state.item.noPib : rawNoPib
+        let rawTglPib = (state.values["tanggal_pib"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let tglPib = PibDateFormat.displayPibDate(rawTglPib.isEmpty ? state.item.tglPib : rawTglPib)
+        let rawImp = (state.values["nama_importir"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let importir = rawImp.isEmpty ? state.item.importir : rawImp
+
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    isDataDokumenExpanded.toggle()
+                }
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Color.white.opacity(0.16))
-                    .clipShape(Circle())
+                HStack(spacing: 7) {
+                    Image(systemName: "doc.text.fill")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(colors.primaryAction)
+                    Text("PIB \(noPib) · \(tglPib) · \(importir)")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(colors.textPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: isDataDokumenExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(colors.textSecondary)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .background(colors.surfaceElevated)
             }
             .buttonStyle(.plain)
-            .disabled(state.isSubmitting)
-            .accessibilityLabel("Tutup formulir")
+
+            if isDataDokumenExpanded {
+                Divider().overlay(colors.cardBorder)
+                dataDokumenContent(state: state)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(colors.surface)
+            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(
-            colors.headerGradient
-                .ignoresSafeArea(edges: .top)
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(colors.cardBorder, lineWidth: 1)
         )
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Color.white.opacity(0.14)).frame(height: 0.75)
-        }
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 
     // MARK: - Section 1: Data Dokumen
@@ -617,10 +635,10 @@ private struct BapKondisiGridView: View {
 
     private func shortTitle(for field: BapFormField) -> String {
         switch field.name {
-        case "ada_importir": return "Importir / Kuasa"
+        case "ada_importir": return "Importir"
         case "ada_barang": return "Barang"
         case "ada_buruh": return "Buruh"
-        case "ada_peralatan": return "Peralatan"
+        case "ada_peralatan": return "Alat"
         default: return field.label
         }
     }
@@ -790,13 +808,13 @@ private struct BapSignatureSectionView: View {
             BapSignatureCardView(
                 title: "Tanda Tangan PJ (Pengurus)",
                 imageBytes: form.ttdPjBytes,
-                missingNotice: "TTD Pengurus belum diinput. Isi lewat tombol TTD pada rincian dokumen aktif.",
+                missingNotice: "Belum diinput (isi lewat tombol TTD)",
                 colors: colors
             )
             BapSignatureCardView(
                 title: "Tanda Tangan Pemeriksa",
                 imageBytes: form.ttdPpfBytes,
-                missingNotice: "TTD Pemeriksa belum tersedia. Unggah lewat menu Akun › Tanda Tangan Pemeriksa.",
+                missingNotice: "Belum tersedia (unggah di Akun)",
                 colors: colors
             )
         }

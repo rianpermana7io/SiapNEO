@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>id</string>
 	<key>CFBundleDisplayName</key>
-	<string>SIAP NEO</string>
+	<string>SIAP NEO v2</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.19.20</string>
+	<string>2.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>160</string>
+	<string>223</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.kemenkeu.bcpriok.siapneo.ios.newdoccheck</string>

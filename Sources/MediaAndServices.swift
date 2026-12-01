@@ -7,6 +7,7 @@ import AVFoundation
 final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     @Published var coordinateText: String = "0.0,0.0"
+    @Published var hasLiveFix: Bool = false
 
     override init() {
         super.init()
@@ -32,6 +33,9 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
         DispatchQueue.main.async {
             if self.coordinateText != next {
                 self.coordinateText = next
+            }
+            if !self.hasLiveFix {
+                self.hasLiveFix = true
             }
         }
     }
@@ -190,27 +194,162 @@ enum ImageWatermarkProcessor {
                 cy += sizes[i].height + gap
             }
         }
-        return rendered.jpegData(compressionQuality: 0.90)
+        // Exact v2.0.0 4-step JPEG quality ladder [88, 72, 58, 45] until within maxBytes cap
+        let maxBytes = 1_200_000
+        let ladder: [CGFloat] = [0.88, 0.72, 0.58, 0.45]
+        var lastData: Data?
+        for q in ladder {
+            if let data = rendered.jpegData(compressionQuality: q) {
+                lastData = data
+                if data.count <= maxBytes {
+                    return data
+                }
+            }
+        }
+        return lastData
     }
 }
 
+/// Exact 1:1 Port of Android SIAP NEO v2.0.0 ContainerOcr.java (zero-alloc single-pass ISO 6346 scanner)
 enum ContainerOcrScanner {
+    private static func toAsciiUpper(_ b: UInt8) -> UInt8 {
+        (b >= 97 && b <= 122) ? (b - 32) : b
+    }
+
+    private static func isOwnerLetter(_ b: UInt8) -> Bool {
+        b >= 65 && b <= 90
+    }
+
+    private static func isEquipmentCategory(_ b: UInt8) -> Bool {
+        b == 85 || b == 74 || b == 90 || b == 82 // U, J, Z, R
+    }
+
+    private static func isSeparator(_ b: UInt8) -> Bool {
+        b <= 32 || b == 45 || b == 46 || b == 58 || b == 47 || b == 124 || b == 95
+    }
+
+    private static func fixOcrDigit(_ raw: UInt8) -> UInt8? {
+        let u = toAsciiUpper(raw)
+        if u >= 48 && u <= 57 { return u }
+        switch u {
+        case 79, 81, 68: return 48 // O, Q, D -> 0
+        case 73, 76: return 49     // I, L -> 1
+        case 83: return 53         // S -> 5
+        case 66: return 56         // B -> 8
+        case 90: return 50         // Z -> 2
+        case 71: return 54         // G -> 6
+        default: return nil
+        }
+    }
+
+    static func isValidIso6346(_ code: String) -> Bool {
+        let bytes = Array(code.uppercased().utf8)
+        guard bytes.count == 11 else { return false }
+        let letterValues: [UInt8: Int] = [
+            65: 10, 66: 12, 67: 13, 68: 14, 69: 15, 70: 16, 71: 17, 72: 18, 73: 19,
+            74: 20, 75: 21, 76: 23, 77: 24, 78: 25, 79: 26, 80: 27, 81: 28, 82: 29,
+            83: 30, 84: 31, 85: 32, 86: 34, 87: 35, 88: 36, 89: 37, 90: 38
+        ]
+        var sum = 0
+        for i in 0..<10 {
+            let val: Int
+            if i < 4 {
+                guard let lv = letterValues[bytes[i]] else { return false }
+                val = lv
+            } else {
+                guard bytes[i] >= 48 && bytes[i] <= 57 else { return false }
+                val = Int(bytes[i] - 48)
+            }
+            sum += val * (1 << i)
+        }
+        guard bytes[10] >= 48 && bytes[10] <= 57 else { return false }
+        let checkDigit = (sum % 11) % 10
+        return checkDigit == Int(bytes[10] - 48)
+    }
+
+    static func extractCandidates(from rawText: String) -> [String] {
+        let bytes = Array(rawText.utf8)
+        let len = bytes.count
+        guard len >= 11 else { return [] }
+
+        var validList: [String] = []
+        var invalidList: [String] = []
+        var validSet = Set<String>()
+        var invalidSet = Set<String>()
+
+        var i = 0
+        while i <= len - 11 {
+            if i > 0 && isOwnerLetter(toAsciiUpper(bytes[i - 1])) {
+                i += 1
+                continue
+            }
+            let c0 = toAsciiUpper(bytes[i])
+            let c1 = toAsciiUpper(bytes[i + 1])
+            let c2 = toAsciiUpper(bytes[i + 2])
+            let c3 = toAsciiUpper(bytes[i + 3])
+            guard isOwnerLetter(c0), isOwnerLetter(c1), isOwnerLetter(c2), isEquipmentCategory(c3) else {
+                i += 1
+                continue
+            }
+
+            var p = i + 4
+            var digits: [UInt8] = []
+            digits.reserveCapacity(7)
+
+            // 3 digits
+            while p < len && isSeparator(bytes[p]) { p += 1 }
+            var ok = true
+            for _ in 0..<3 {
+                if p >= len { ok = false; break }
+                if let d = fixOcrDigit(bytes[p]) { digits.append(d); p += 1 } else { ok = false; break }
+            }
+            guard ok else { i += 1; continue }
+
+            // 3 digits
+            while p < len && isSeparator(bytes[p]) { p += 1 }
+            for _ in 0..<3 {
+                if p >= len { ok = false; break }
+                if let d = fixOcrDigit(bytes[p]) { digits.append(d); p += 1 } else { ok = false; break }
+            }
+            guard ok else { i += 1; continue }
+
+            // Optional bracketed check digit
+            while p < len && isSeparator(bytes[p]) { p += 1 }
+            if p < len && (bytes[p] == 40 || bytes[p] == 91) { // '(' or '['
+                p += 1
+                while p < len && bytes[p] <= 32 { p += 1 }
+            }
+            guard p < len, let checkD = fixOcrDigit(bytes[p]) else {
+                i += 1
+                continue
+            }
+            digits.append(checkD)
+            p += 1
+            while p < len && bytes[p] <= 32 { p += 1 }
+            if p < len && (bytes[p] == 41 || bytes[p] == 93) { p += 1 }
+
+            let codeBytes = [c0, c1, c2, c3] + digits
+            if let code = String(bytes: codeBytes, encoding: .ascii) {
+                if isValidIso6346(code) {
+                    if validSet.insert(code).inserted { validList.append(code) }
+                } else {
+                    if !validSet.contains(code) && invalidSet.insert(code).inserted { invalidList.append(code) }
+                }
+            }
+            i = max(i + 1, p)
+        }
+        return validList + invalidList
+    }
+
     static func scanContainerNumber(from image: UIImage) async -> String? {
         guard let cgImage = image.cgImage else { return nil }
         return await withCheckedContinuation { cont in
             let req = VNRecognizeTextRequest { request, _ in
                 let observations = (request.results as? [VNRecognizedTextObservation]) ?? []
-                let allText = observations.compactMap { $0.topCandidates(1).first?.string }
+                let joined = observations.compactMap { $0.topCandidates(1).first?.string }
                     .joined(separator: " ")
-                    .uppercased()
-                    .replacingOccurrences(of: " ", with: "")
-                if let regex = try? NSRegularExpression(pattern: "([A-Z]{4}\\d{7})"),
-                   let match = regex.firstMatch(in: allText, range: NSRange(location: 0, length: (allText as NSString).length)) {
-                    let found = (allText as NSString).substring(with: match.range(at: 1))
-                    cont.resume(returning: found)
-                } else {
-                    cont.resume(returning: nil)
-                }
+                let candidates = Self.extractCandidates(from: joined)
+                cont.resume(returning: candidates.first)
             }
             req.recognitionLevel = .accurate
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])

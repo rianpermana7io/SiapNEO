@@ -26,8 +26,13 @@ final class SiapFtpClient {
     }
 
     func upload(remoteDir: String, remoteFilename: String, data: Data) async throws -> String {
-        try await withCheckedThrowingContinuation { cont in
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
+                if Task.isCancelled {
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
                 do {
                     let msg = try self.uploadSync(remoteDir: remoteDir, remoteFilename: remoteFilename, data: data)
                     cont.resume(returning: msg)

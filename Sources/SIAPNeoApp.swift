@@ -31,22 +31,36 @@ final class SiapAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
+/// Exact 6-destination v2.0.0 bottom navigation (Matches Android V2NavDestination)
 enum SiapBottomTab: String, CaseIterable, Identifiable {
     case beranda = "Beranda"
-    case instruksi = "Instruksi"
+    case daftarIp = "Daftar IP"
     case browse = "Browse"
-    case tps = "TPS"
-    case akun = "Akun"
+    case graha = "Graha"
+    case npct = "NPCT"
+    case tpsl = "TPSL"
 
     var id: String { rawValue }
 
     var icon: String {
         switch self {
         case .beranda: return "house.fill"
-        case .instruksi: return "shippingbox.fill"
-        case .browse: return "doc.text.magnifyingglass"
-        case .tps: return "ferry.fill"
-        case .akun: return "person.crop.circle.fill"
+        case .daftarIp: return "list.bullet.rectangle.fill"
+        case .browse: return "magnifyingglass"
+        case .graha: return "ferry.fill"
+        case .npct: return "building.2.fill"
+        case .tpsl: return "mappin.and.ellipse"
+        }
+    }
+
+    var topBarTitle: String {
+        switch self {
+        case .beranda: return "Beranda"
+        case .daftarIp: return "Daftar IP"
+        case .browse: return "Browse"
+        case .graha: return "Monitoring Graha"
+        case .npct: return "Monitoring NPCT"
+        case .tpsl: return "Monitoring TPSL"
         }
     }
 }
@@ -55,6 +69,14 @@ struct DokapTarget: Identifiable, Equatable {
     let id = UUID()
     let title: String
     let url: URL
+}
+
+struct GalleryContext: Equatable {
+    let pib: PibDocument
+    let nokon: String
+    let isLcl: Bool
+    let containerItem: ContainerItem?
+    let allContainers: [ContainerItem]
 }
 
 @main
@@ -76,19 +98,31 @@ struct SIAPNeoApp: App {
 struct SiapRootContainer: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var notifManager: SiapNotificationManager
+    @ObservedObject private var coachStore = CoachMarkStore.shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
+
+    @State private var showSplash = true
 
     private var colors: SiapColors { SiapColors.forScheme(colorScheme) }
 
     var body: some View {
         ZStack(alignment: .top) {
-            colors.backdrop.ignoresSafeArea()
+            colors.canvas.ignoresSafeArea()
 
-            if app.session != nil {
+            if showSplash {
+                SplashGateView(colors: colors)
+                    .transition(.opacity)
+                    .zIndex(250)
+            } else if app.session != nil {
                 SiapMainShell(colors: colors)
             } else {
                 LoginView(colors: colors)
+            }
+
+            if !showSplash && app.session != nil && coachStore.activeTour != nil {
+                V2CoachMarkOverlay(store: coachStore, colors: colors)
+                    .zIndex(180)
             }
 
             if let loadingMsg = app.globalLoadingMessage {
@@ -96,7 +130,7 @@ struct SiapRootContainer: View {
                     Color.black.opacity(0.42).ignoresSafeArea()
                     VStack(spacing: 12) {
                         ProgressView()
-                            .tint(SiapColors.brandAmber)
+                            .tint(colors.headerOnBrandAccent)
                             .scaleEffect(1.15)
                         Text(loadingMsg)
                             .font(.system(size: 13.5, weight: .semibold))
@@ -105,10 +139,10 @@ struct SiapRootContainer: View {
                     }
                     .padding(.horizontal, 22)
                     .padding(.vertical, 18)
-                    .background(Color(hex: 0x0F2638).opacity(0.96))
+                    .background(colors.headerBrandStart.opacity(0.96))
                     .overlay(
                         RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .stroke(SiapColors.brandAmber.opacity(0.4), lineWidth: 1)
+                            .stroke(colors.headerOnBrandAccent.opacity(0.45), lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                     .shadow(color: Color.black.opacity(0.35), radius: 14, y: 6)
@@ -120,28 +154,39 @@ struct SiapRootContainer: View {
             if let msg = app.toastMessage {
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle.fill")
-                        .foregroundStyle(SiapColors.brandAmber)
+                        .foregroundStyle(colors.headerOnBrandAccent)
                     Text(msg)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
-                        .lineLimit(2)
+                        .lineLimit(3)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)
-                .background(Color(hex: 0x0F2638).opacity(0.96))
+                .background(colors.headerBrandStart.opacity(0.96))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(SiapColors.brandAmber.opacity(0.45), lineWidth: 1)
+                        .stroke(colors.headerOnBrandAccent.opacity(0.45), lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .shadow(color: Color.black.opacity(0.35), radius: 10, y: 5)
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
                 .transition(.move(edge: .top).combined(with: .opacity))
-                .zIndex(200)
+                .zIndex(220)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: app.toastMessage)
+        .animation(.easeInOut(duration: 0.22), value: app.toastMessage)
+        .animation(.easeInOut(duration: 0.25), value: showSplash)
+        .fullScreenCover(isPresented: $coachStore.showMigrationStory) {
+            MigrationStoryView(colors: colors) {
+                coachStore.markMigrationStoryShown()
+                if app.session != nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        coachStore.startTourIfUnseen(.beranda)
+                    }
+                }
+            }
+        }
         .sheet(isPresented: $app.showUpdatePromptSheet) {
             if let upd = app.availableUpdate {
                 UpdatePromptSheet(info: upd, colors: colors)
@@ -150,9 +195,14 @@ struct SiapRootContainer: View {
             }
         }
         .task {
+            app.locationManager.request()
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            withAnimation { showSplash = false }
+
             await notifManager.refreshSystemStatus()
             await notifManager.clearBadge()
             if app.session != nil {
+                coachStore.triggerMigrationStoryIfFirstRun()
                 await notifManager.requestPermissionOnLaunchIfNeeded()
                 app.startForegroundDocPolling()
                 notifManager.scheduleBackgroundRefresh()
@@ -184,6 +234,7 @@ struct SiapRootContainer: View {
         }
         .onChange(of: app.session) { newSession in
             if newSession != nil {
+                coachStore.triggerMigrationStoryIfFirstRun()
                 Task {
                     await notifManager.requestPermissionOnLaunchIfNeeded()
                     app.startForegroundDocPolling()
@@ -213,15 +264,42 @@ struct SiapRootContainer: View {
 
 struct SiapMainShell: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject private var uiPrefs = SiapV2UiPrefs.shared
     let colors: SiapColors
 
     private var isInSubView: Bool {
-        app.activeDokap != nil || app.activeUploadContext != nil || app.selectedPib != nil
+        app.activeDokap != nil
+            || app.activeUploadContext != nil
+            || app.activeGalleryContext != nil
+            || app.selectedPib != nil
     }
 
     var body: some View {
         VStack(spacing: 0) {
             SiapTopAppBar(colors: colors)
+
+            // Collapsible Rincian Dropdown directly below Top App Bar (Matches Android v2 Header Rincian)
+            if app.isHeaderRincianExpanded {
+                if let gal = app.activeGalleryContext, let cItem = gal.containerItem {
+                    ContainerRincianDropdownPanel(container: cItem, colors: colors)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                } else if let pib = app.activeGalleryContext?.pib ?? app.selectedPib {
+                    PibRincianDropdownPanel(
+                        pib: pib,
+                        containerCount: app.selectedPibContainerCount,
+                        colors: colors
+                    ) {
+                        let tk = SiapV2BerandaFilter.cleanServerField(pib.kodeTiket, default: "")
+                        if tk.isEmpty {
+                            app.showToast("Nomor Tiket belum tersedia")
+                        } else {
+                            UIPasteboard.general.string = tk
+                            app.showToast("Nomor Tiket disalin: \(tk)")
+                        }
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
 
             if let upd = app.availableUpdate {
                 HStack(spacing: 8) {
@@ -230,14 +308,14 @@ struct SiapMainShell: View {
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "arrow.down.circle.fill")
-                                .foregroundStyle(SiapColors.brandAmber)
+                                .foregroundStyle(colors.headerOnBrandAccent)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("Update SIAP NEO v\(upd.remoteVersion) tersedia!")
                                     .font(.system(size: 12, weight: .bold))
                                     .foregroundStyle(.white)
                                 Text("Tap untuk lihat changelog • Pasang 1-tap via TrollStore")
                                     .font(.system(size: 10.5))
-                                    .foregroundStyle(SiapColors.hintOnNavy)
+                                    .foregroundStyle(colors.headerOnBrandMuted)
                             }
                         }
                     }
@@ -250,8 +328,8 @@ struct SiapMainShell: View {
                             .font(.system(size: 11.5, weight: .heavy))
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
-                            .background(SiapColors.brandAmber)
-                            .foregroundStyle(Color(hex: 0x0B131D))
+                            .background(colors.headerOnBrandAccent)
+                            .foregroundStyle(Color(hex: 0x0B1622))
                             .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -261,43 +339,87 @@ struct SiapMainShell: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(SiapColors.hintOnNavy)
+                            .foregroundStyle(colors.headerOnBrandMuted)
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color(hex: 0x16293B))
+                .background(colors.commandBarBg)
                 .overlay(alignment: .bottom) {
-                    Rectangle().fill(SiapColors.brandAmber.opacity(0.45)).frame(height: 1)
+                    Rectangle().fill(colors.headerOnBrandAccent.opacity(0.45)).frame(height: 1)
                 }
             }
 
             ZStack {
-                colors.backdrop.ignoresSafeArea(edges: .bottom)
+                colors.canvas.ignoresSafeArea(edges: .bottom)
 
                 if let dokap = app.activeDokap {
                     DokapViewerPanel(target: dokap, colors: colors)
                         .transition(.opacity)
                 } else if let uploadCtx = app.activeUploadContext {
-                    UploadFotoPanel(pib: uploadCtx.pib, initialNokon: uploadCtx.nokon, allContainers: uploadCtx.containers, colors: colors)
-                        .transition(.move(edge: .trailing))
+                    SlotFoto2x3UploadView(
+                        pib: uploadCtx.pib,
+                        nokon: uploadCtx.nokon,
+                        isLcl: uploadCtx.pib.isLclDefault || uploadCtx.nokon.uppercased() == "LCL",
+                        colors: colors
+                    ) {
+                        app.activeUploadContext = nil
+                    }
+                    .transition(.move(edge: .trailing))
+                } else if let galCtx = app.activeGalleryContext {
+                    ContainerGaleriTerpisahView(
+                        pib: galCtx.pib,
+                        nokon: galCtx.nokon,
+                        isLcl: galCtx.isLcl,
+                        containerItem: galCtx.containerItem,
+                        allContainers: galCtx.allContainers,
+                        colors: colors
+                    ) {
+                        app.isHeaderRincianExpanded = false
+                        app.openUpload(pib: galCtx.pib, nokon: galCtx.nokon, containers: galCtx.allContainers)
+                    }
+                    .transition(.move(edge: .trailing))
                 } else if let pib = app.selectedPib {
                     HeaderPibFclPanel(pib: pib, colors: colors)
                         .transition(.move(edge: .trailing))
                 } else {
-                    switch app.activeTab {
-                    case .beranda:
-                        HomeDashboardView(colors: colors)
-                    case .instruksi:
-                        LorongTabView(colors: colors)
-                    case .browse:
-                        BrowseTabView(colors: colors)
-                    case .tps:
-                        TpsTabView(colors: colors)
-                    case .akun:
-                        UserTabView(colors: colors)
+                    Group {
+                        switch app.activeTab {
+                        case .beranda:
+                            HomeDashboardView(colors: colors)
+                        case .daftarIp:
+                            LorongTabView(colors: colors)
+                        case .browse:
+                            BrowseTabView(colors: colors)
+                        case .graha:
+                            TpsTabView(colors: colors, forcedSource: .graha)
+                        case .npct:
+                            TpsTabView(colors: colors, forcedSource: .npct)
+                        case .tpsl:
+                            TpsTabView(colors: colors, forcedSource: .tpsl)
+                        }
                     }
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 36)
+                            .onEnded { val in
+                                // Root-tab horizontal swipe (Matches Android TabSlideTransition)
+                                guard abs(val.translation.width) > 95,
+                                      abs(val.translation.width) > abs(val.translation.height) * 1.6,
+                                      app.activeTab != .daftarIp else { return }
+                                let all = SiapBottomTab.allCases
+                                guard let idx = all.firstIndex(of: app.activeTab) else { return }
+                                if val.translation.width < -95, idx + 1 < all.count {
+                                    withAnimation(.easeInOut(duration: 0.18)) {
+                                        app.selectRootTab(all[idx + 1])
+                                    }
+                                } else if val.translation.width > 95, idx > 0 {
+                                    withAnimation(.easeInOut(duration: 0.18)) {
+                                        app.selectRootTab(all[idx - 1])
+                                    }
+                                }
+                            }
+                    )
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -307,8 +429,15 @@ struct SiapMainShell: View {
             }
         }
         .animation(.easeInOut(duration: 0.18), value: app.selectedPib?.id)
+        .animation(.easeInOut(duration: 0.18), value: app.activeGalleryContext?.nokon)
         .animation(.easeInOut(duration: 0.18), value: app.activeUploadContext?.nokon)
         .animation(.easeInOut(duration: 0.18), value: app.activeDokap?.id)
+        .animation(.easeInOut(duration: 0.16), value: app.isHeaderRincianExpanded)
+        .fullScreenCover(isPresented: $app.showAkunSheet) {
+            UserTabView(colors: colors)
+                .environmentObject(app)
+                .preferredColorScheme(app.themeMode.preferredColorScheme)
+        }
         .sheet(isPresented: $app.showManualSheet) {
             ManualPibSheet(colors: colors)
                 .environmentObject(app)
@@ -337,14 +466,24 @@ struct SiapMainShell: View {
     }
 }
 
-// MARK: - Authentic Android HomeTopBar
+// MARK: - V2 Flat Tonal Top App Bar (Exact Port of Android v2.0.0 HomeTopBar)
 
 struct SiapTopAppBar: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject private var loc = AppLocationProxy.shared
     let colors: SiapColors
 
     private var isSubView: Bool {
-        app.activeDokap != nil || app.activeUploadContext != nil || app.selectedPib != nil
+        app.activeDokap != nil
+            || app.activeUploadContext != nil
+            || app.activeGalleryContext != nil
+            || app.selectedPib != nil
+    }
+
+    private var supportsRincianToggle: Bool {
+        app.activeDokap == nil
+            && app.activeUploadContext == nil
+            && (app.activeGalleryContext != nil || app.selectedPib != nil)
     }
 
     private var titleText: String {
@@ -352,23 +491,23 @@ struct SiapTopAppBar: View {
             return dokap.title
         }
         if let up = app.activeUploadContext {
-            return "Kontainer : \(up.nokon)"
+            return up.pib.isLclDefault ? "PIB \(up.pib.noPib)" : up.nokon
+        }
+        if let gal = app.activeGalleryContext {
+            return gal.isLcl ? "Galeri LCL • PIB \(gal.pib.noPib)" : gal.nokon
         }
         if let pib = app.selectedPib {
             return "PIB \(pib.noPib)"
         }
-        switch app.activeTab {
-        case .beranda: return "SIAP NEO"
-        case .instruksi: return "Instruksi Pemeriksaan"
-        case .browse: return "Browse Dokumen"
-        case .tps: return "Monitoring TPS"
-        case .akun: return "Profil & Pengaturan"
-        }
+        return app.activeTab.topBarTitle
     }
 
     private var subtitleText: String? {
         if let up = app.activeUploadContext {
             return "PIB \(up.pib.noPib) • \(up.pib.importir)"
+        }
+        if let gal = app.activeGalleryContext {
+            return "PIB \(gal.pib.noPib) • \(gal.pib.importir)"
         }
         if let pib = app.selectedPib {
             return pib.importir
@@ -377,100 +516,150 @@ struct SiapTopAppBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 9) {
             if isSubView {
                 Button {
-                    app.navigateBack()
+                    if app.isHeaderRincianExpanded {
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            app.isHeaderRincianExpanded = false
+                        }
+                    } else {
+                        app.navigateBack()
+                    }
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(colors.headerOnSurface)
                         .frame(width: 36, height: 36)
-                        .background(Color.white.opacity(0.14))
-                        .clipShape(Circle())
+                        .background(colors.surfaceContainer)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
             } else {
                 Image("SiapLogo")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 32, height: 32)
-                    .padding(3)
-                    .background(Color.white.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .frame(width: 36, height: 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(colors.secondary.opacity(0.45), lineWidth: 1)
+                    )
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(titleText)
-                    .font(.system(size: 16.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 5) {
+                    Text(titleText)
+                        .font(.system(size: 15.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(colors.headerOnSurface)
+                        .lineLimit(1)
+
+                    if let gal = app.activeGalleryContext, !gal.isLcl {
+                        if let sz = gal.containerItem?.ukuranContainer, !sz.isEmpty && sz != "-" {
+                            Text("\(sz)ft")
+                                .font(.system(size: 9.5, weight: .heavy))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(colors.accentContainer)
+                                .foregroundStyle(colors.onAccentContainer)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                        }
+                    }
+                }
 
                 if let sub = subtitleText, !sub.isEmpty {
                     Text(sub)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(SiapColors.hintOnNavy)
+                        .foregroundStyle(colors.inkMuted)
                         .lineLimit(1)
                 } else {
-                    SiapLiveClockText()
+                    SiapLiveClockText(foreground: colors.inkMuted)
                 }
             }
 
             Spacer(minLength: 4)
 
-            if !isSubView {
-                if app.activeTab == .beranda {
-                    Button {
-                        Task { await app.loadPibs() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
-                            .background(Color.white.opacity(0.14))
-                            .clipShape(Circle())
+            if supportsRincianToggle {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        app.isHeaderRincianExpanded.toggle()
                     }
-                    .buttonStyle(.plain)
-                    .disabled(app.isLoadingPibs)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Rincian")
+                            .font(.system(size: 12, weight: .bold))
+                        Image(systemName: app.isHeaderRincianExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10.5, weight: .bold))
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .background(app.isHeaderRincianExpanded ? colors.secondary : colors.accentContainer)
+                    .foregroundStyle(app.isHeaderRincianExpanded ? colors.onSecondary : colors.onAccentContainer)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
+                .buttonStyle(.plain)
+            } else if !isSubView {
+                // GPS Pill (Matches Android v2 HomeTopBar)
+                Button {
+                    app.locationManager.request()
+                    app.showToast(app.locationManager.hasLiveFix
+                                  ? "GPS aktif: \(app.locationManager.coordinateText)"
+                                  : "Mencari sinyal GPS...")
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "mappin.and.ellipse")
+                            .font(.system(size: 10.5, weight: .bold))
+                        Text(app.locationManager.hasLiveFix ? "GPS" : "GPS?")
+                            .font(.system(size: 10.5, weight: .heavy))
+                    }
+                    .padding(.horizontal, 7)
+                    .frame(height: 28)
+                    .background(app.locationManager.hasLiveFix ? colors.statusProsesBg : colors.statusPendingBg)
+                    .foregroundStyle(app.locationManager.hasLiveFix ? colors.statusProsesFg : colors.statusPendingFg)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
 
+                // Theme Toggle Circle
                 Button {
                     app.themeMode = colors.isDark ? .light : .dark
                 } label: {
                     Image(systemName: colors.isDark ? "sun.max.fill" : "moon.fill")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(colors.headerOnSurface)
                         .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.14))
+                        .background(colors.surfaceContainer)
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
 
+                // Profile Avatar -> Opens Pengaturan Akun v2
                 Button {
-                    app.activeTab = .akun
+                    app.showAkunSheet = true
                 } label: {
-                    SiapUserAvatarBadge(session: app.session, size: 34)
+                    SiapUserAvatarBadge(session: app.session, size: 36, ringColor: colors.secondary)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(
-            colors.headerGradient
-                .ignoresSafeArea(edges: .top)
-        )
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minHeight: V2ComponentTokens.topBarHeight)
+        .background(colors.headerSurface.ignoresSafeArea(edges: .top))
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.white.opacity(0.12))
-                .frame(height: 0.5)
+            Rectangle().fill(colors.border).frame(height: 1)
         }
     }
+}
+
+final class AppLocationProxy: ObservableObject {
+    static let shared = AppLocationProxy()
 }
 
 struct SiapUserAvatarBadge: View {
     let session: UserSession?
     let size: CGFloat
+    var ringColor: Color = SiapColors.brandTealSecondary
 
     private var initials: String {
         let name = session?.displayName ?? "SN"
@@ -498,62 +687,103 @@ struct SiapUserAvatarBadge: View {
             }
         }
         .frame(width: size, height: size)
-        .background(Color.white.opacity(0.18))
+        .background(SiapColors.brandNavy)
         .clipShape(Circle())
-        .overlay(
-            Circle().stroke(SiapColors.brandAmber.opacity(0.85), lineWidth: 1.5)
-        )
+        .overlay(Circle().stroke(ringColor, lineWidth: 2))
     }
 }
 
-// MARK: - Authentic Android BottomNavBar
+// MARK: - V2 Ultra-Slim 6-Tab Bottom Nav Bar with Double-Tap Quick Mode Switch (Exact Port of V2UltraSlimBottomNav)
 
 struct SiapBottomNavBar: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject private var uiPrefs = SiapV2UiPrefs.shared
     let colors: SiapColors
 
+    @State private var lastTapTab: SiapBottomTab?
+    @State private var lastTapTime: Date = .distantPast
+
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 1) {
             ForEach(SiapBottomTab.allCases) { tab in
                 let isSelected = app.activeTab == tab
                 Button {
-                    app.activeTab = tab
+                    handleTabTap(tab)
                 } label: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 2.5) {
                         ZStack {
                             if isSelected {
                                 Capsule()
-                                    .fill(colors.primaryContainer)
-                                    .frame(width: 48, height: 28)
+                                    .fill(colors.accentContainer)
+                                    .frame(width: 40, height: 24)
                             }
                             Image(systemName: tab.icon)
-                                .font(.system(size: 16, weight: isSelected ? .bold : .medium))
-                                .foregroundStyle(isSelected ? colors.primaryAction : colors.textHint)
+                                .font(.system(size: 15, weight: isSelected ? .bold : .medium))
+                                .foregroundStyle(isSelected ? colors.onAccentContainer : colors.inkMuted)
                         }
-                        .frame(height: 28)
+                        .frame(height: 24)
 
                         Text(tab.rawValue)
-                            .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
-                            .foregroundStyle(isSelected ? colors.primaryAction : colors.textHint)
+                            .font(.system(size: 10, weight: isSelected ? .bold : .medium))
+                            .foregroundStyle(isSelected ? colors.secondary : colors.inkMuted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if uiPrefs.showManualPibTab {
+                Button {
+                    app.showManualSheet = true
+                } label: {
+                    VStack(spacing: 2.5) {
+                        Image(systemName: "plus.square.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(colors.secondary)
+                            .frame(height: 24)
+                        Text("PIB")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(colors.secondary)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 5)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 4)
         .padding(.top, 2)
-        .padding(.bottom, 4)
-        .background(
-            colors.surface
-                .ignoresSafeArea(edges: .bottom)
-        )
+        .padding(.bottom, 3)
+        .frame(minHeight: V2ComponentTokens.ultraSlimBottomNavHeight)
+        .background(colors.surface.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) {
-            Rectangle()
-                .fill(colors.divider)
-                .frame(height: 0.75)
+            Rectangle().fill(colors.border).frame(height: 1)
         }
+    }
+
+    private func handleTabTap(_ tab: SiapBottomTab) {
+        let now = Date()
+        if app.activeTab == tab, lastTapTab == tab, now.timeIntervalSince(lastTapTime) <= 0.65 {
+            // Exact Android v2 650ms double-tap quick toggle with haptic!
+            lastTapTime = .distantPast
+            if tab == .beranda {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                uiPrefs.homeLayoutIsList.toggle()
+                app.showToast(uiPrefs.homeLayoutIsList ? "Beranda: Mode Daftar Ringkas" : "Beranda: Mode Grid 2 Kolom")
+                return
+            } else if tab == .daftarIp {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                uiPrefs.assignedIpCompactDensity.toggle()
+                app.showToast(uiPrefs.assignedIpCompactDensity ? "Daftar IP: Mode Sempit" : "Daftar IP: Mode Luas")
+                return
+            }
+        }
+        lastTapTab = tab
+        lastTapTime = now
+        app.selectRootTab(tab)
     }
 }

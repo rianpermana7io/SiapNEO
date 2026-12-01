@@ -42,19 +42,30 @@ final class AppState: ObservableObject {
     @Published var lastUpdatedText: String = ""
     @Published var toastMessage: String?
 
-    // Navigation state (Matches Android ScreenHome / HomeSubView)
+    // Navigation state (Matches Android v2 ScreenHome / HomeSubView)
     @Published var activeTab: SiapBottomTab = .beranda
     @Published var selectedPib: PibDocument?
+    @Published var activeGalleryContext: GalleryContext?
     @Published var activeUploadContext: UploadFotoContext?
     @Published var activeDokap: DokapTarget?
+    @Published var isHeaderRincianExpanded = false
+    @Published var selectedPibContainerCount = 0
+    @Published var showAkunSheet = false
     @Published var showManualSheet = false
     @Published var showRedistSheet = false
     @Published var showHoldSheet = false
+    @Published var preselectedRedistPib: PibDocument?
     @Published var redistHistory: [RedistHistoryItem] = []
     @Published var holdHistory: [HoldHistoryItem] = []
     @Published var pendingBrowseQuery: String?
     @Published var pendingBrowseAutoExpand = false
     @Published var browseReturnToTps = false
+    @Published var browseOriginTab: SiapBottomTab?
+    @Published var onlinePhotoCounts: [String: Int] = [:]
+    @Published var containerLocations: [String: String] = [:]
+    @Published var submittedKendalaKeys: Set<String> = []
+    @Published var submittedTemuanKeys: Set<String> = []
+    let locationManager = LocationManager()
 
     // TPS Monitoring State (Matches Android HomeUiState.tpsSnapshot)
     @Published var tpsSnapshot = TpsMonitorSnapshot()
@@ -117,17 +128,22 @@ final class AppState: ObservableObject {
         }
         let savedBarcons = UserDefaults.standard.stringArray(forKey: "siapneo_submitted_barcons") ?? []
         self.submittedBarconKeys = Set(savedBarcons)
+        let savedKendala = UserDefaults.standard.stringArray(forKey: "siapneo_submitted_kendala") ?? []
+        self.submittedKendalaKeys = Set(savedKendala)
+        let savedTemuan = UserDefaults.standard.stringArray(forKey: "siapneo_submitted_temuan") ?? []
+        self.submittedTemuanKeys = Set(savedTemuan)
 
         if let data = UserDefaults.standard.data(forKey: sessionKey),
            let saved = try? JSONDecoder().decode(UserSession.self, from: data),
            !saved.nip.isEmpty {
             self.session = saved
+            WaTemplatesStore.shared.syncSessionSenderName(saved.namaPemeriksa)
         }
 
         let prevBuild = UserDefaults.standard.integer(forKey: lastRunBuildKey)
-        let nowBuild = Int((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "147") ?? 147
+        let nowBuild = Int((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "223") ?? 223
         if prevBuild > 0 && nowBuild > prevBuild {
-            let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.19.7"
+            let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.0"
             self.toastMessage = "SIAP NEO berhasil diperbarui ke v\(ver)!"
         }
         UserDefaults.standard.set(nowBuild, forKey: lastRunBuildKey)
@@ -150,24 +166,68 @@ final class AppState: ObservableObject {
         }
     }
 
+    func selectRootTab(_ tab: SiapBottomTab) {
+        isHeaderRincianExpanded = false
+        activeTab = tab
+        switch tab {
+        case .graha:
+            activeTpsSource = .graha
+            CoachMarkStore.shared.startTourIfUnseen(.tpsGraha)
+        case .npct:
+            activeTpsSource = .npct
+        case .tpsl:
+            activeTpsSource = .tpsl
+        case .beranda:
+            CoachMarkStore.shared.startTourIfUnseen(.beranda)
+        case .daftarIp:
+            CoachMarkStore.shared.startTourIfUnseen(.daftarIp)
+        case .browse:
+            CoachMarkStore.shared.startTourIfUnseen(.browse)
+        }
+    }
+
     func navigateBack() {
+        isHeaderRincianExpanded = false
         if activeDokap != nil {
             activeDokap = nil
         } else if activeUploadContext != nil {
             activeUploadContext = nil
+        } else if activeGalleryContext != nil {
+            activeGalleryContext = nil
         } else if selectedPib != nil {
             selectedPib = nil
         }
     }
 
     func openPib(_ pib: PibDocument) {
+        isHeaderRincianExpanded = false
         activeDokap = nil
         activeUploadContext = nil
+        activeGalleryContext = nil
         selectedPib = pib
+        CoachMarkStore.shared.startTourIfUnseen(.rincianPib)
+    }
+
+    func openGallery(pib: PibDocument, nokon: String, isLcl: Bool, containerItem: ContainerItem?, allContainers: [ContainerItem]) {
+        isHeaderRincianExpanded = false
+        activeUploadContext = nil
+        activeGalleryContext = GalleryContext(
+            pib: pib,
+            nokon: nokon,
+            isLcl: isLcl,
+            containerItem: containerItem,
+            allContainers: allContainers
+        )
     }
 
     func openUpload(pib: PibDocument, nokon: String, containers: [ContainerItem]) {
+        isHeaderRincianExpanded = false
         activeUploadContext = UploadFotoContext(pib: pib, nokon: nokon, containers: containers)
+    }
+
+    func openRedistFormForPib(_ pib: PibDocument) {
+        preselectedRedistPib = pib
+        showRedistSheet = true
     }
 
     /// Exact port of Android HomeViewModel.openPibByNumber + searchPibInBrowse from Monitoring TPS
@@ -189,16 +249,19 @@ final class AppState: ObservableObject {
             showToast("Nomor PIB tidak tersedia untuk baris ini")
             return
         }
-        searchPibInBrowse(query: query, fromTps: true)
+        searchPibInBrowse(query: query, fromTps: true, origin: activeTab)
     }
 
-    func searchPibInBrowse(query: String, fromTps: Bool = true) {
+    func searchPibInBrowse(query: String, fromTps: Bool = true, origin: SiapBottomTab? = nil) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        isHeaderRincianExpanded = false
         selectedPib = nil
+        activeGalleryContext = nil
         activeUploadContext = nil
         activeDokap = nil
-        browseReturnToTps = fromTps
+        browseOriginTab = origin ?? (fromTps ? activeTab : nil)
+        browseReturnToTps = (browseOriginTab != nil)
         pendingBrowseAutoExpand = true
         pendingBrowseQuery = trimmed
         activeTab = .browse
@@ -209,6 +272,25 @@ final class AppState: ObservableObject {
     private func barconKey(for pib: PibDocument) -> String {
         let d = pib.noPib.filter(\.isNumber)
         return d.isEmpty ? pib.kodeTiket : d
+    }
+
+    func isKendalaSubmitted(for pib: PibDocument) -> Bool {
+        submittedKendalaKeys.contains(barconKey(for: pib))
+    }
+
+    func isTemuanSubmitted(for pib: PibDocument) -> Bool {
+        submittedTemuanKeys.contains(barconKey(for: pib))
+    }
+
+    func markKendalaTemuanSubmitted(for pib: PibDocument, isTemuan: Bool = false) {
+        let key = barconKey(for: pib)
+        if isTemuan {
+            submittedTemuanKeys.insert(key)
+            UserDefaults.standard.set(Array(submittedTemuanKeys), forKey: "siapneo_submitted_temuan")
+        } else {
+            submittedKendalaKeys.insert(key)
+            UserDefaults.standard.set(Array(submittedKendalaKeys), forKey: "siapneo_submitted_kendala")
+        }
     }
 
     func isBarconSubmitted(for pib: PibDocument) -> Bool {
@@ -679,8 +761,14 @@ final class AppState: ObservableObject {
         self.showRedistSheet = false
         self.showHoldSheet = false
         self.selectedPib = nil
+        self.activeGalleryContext = nil
         self.activeUploadContext = nil
         self.activeDokap = nil
+        self.isHeaderRincianExpanded = false
+        self.showAkunSheet = false
+        self.onlinePhotoCounts = [:]
+        self.containerLocations = [:]
+        self.preselectedRedistPib = nil
         self.bapFormState = nil
         self.isOpeningBapForm = false
         self.globalLoadingMessage = nil
@@ -692,6 +780,8 @@ final class AppState: ObservableObject {
         self.tpsSnapshot = TpsMonitorSnapshot()
         self.lastTpsFetchAt = .distantPast
         TpsMonitorCache.shared.clear()
+        CaptureDraftStore.shared.clear()
+        SiapApiClient.shared.invalidateSiap3Session()
         UserDefaults.standard.removeObject(forKey: sessionKey)
         Task { await SiapNotificationManager.shared.onLogout() }
     }
@@ -1138,23 +1228,54 @@ final class AppState: ObservableObject {
         let finalSnap = reconcileSnapshot(merged)
         tpsSnapshot = finalSnap
         lastTpsFetchAt = Date()
+        // Persist container -> location map for Rincian PIB cards (Matches Android TpsMonitoringDelegate)
+        var locMap = containerLocations
+        for r in finalSnap.grahaRows {
+            let k = r.noContainer.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let v = SiapV2BerandaFilter.cleanServerField(r.lokasi, default: "")
+            if !k.isEmpty && !v.isEmpty { locMap[k] = "GRAHA · \(v)" }
+        }
+        for r in finalSnap.npctRows {
+            let k = r.noContainer.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let v = SiapV2BerandaFilter.cleanServerField(r.lokasi, default: "")
+            if !k.isEmpty && !v.isEmpty { locMap[k] = "NPCT · \(v)" }
+        }
+        containerLocations = locMap
         if finalSnap.hasAnyData {
             TpsMonitorCache.shared.saveInBackground(finalSnap)
         }
     }
 
     func openWhatsApp(phone: String, message: String) {
-        var digits = phone.filter(\.isNumber)
-        if digits.hasPrefix("0") {
-            digits = "62" + digits.dropFirst()
-        } else if digits.hasPrefix("8") {
-            digits = "62" + digits
+        if !WaTemplatesStore.openWhatsApp(phone: phone, message: message) {
+            showToast("Nomor WhatsApp tidak valid atau kosong")
         }
-        let enc = message.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let urlStr = digits.isEmpty ? "https://wa.me/?text=\(enc)" : "https://wa.me/\(digits)?text=\(enc)"
-        if let url = URL(string: urlStr) {
-            UIApplication.shared.open(url)
+    }
+
+    func openWhatsAppForPib(_ pib: PibDocument, role: WaTemplateRole) {
+        let phone = (role == .pfpd) ? pib.noHpPfpd : pib.hpPj
+        let rendered = WaTemplatesStore.shared.render(
+            role: role,
+            pib: pib.noPib,
+            tglPib: pib.tglPib,
+            importir: pib.importir,
+            tps: pib.kodeTps,
+            waktuIp: pib.ipCeisa,
+            namaPj: pib.cleanedNamaPj,
+            senderNameOverride: WaTemplatesStore.shared.senderName(fallback: session?.namaPemeriksa ?? "")
+        )
+        openWhatsApp(phone: phone, message: rendered)
+    }
+
+    func copyPhoneNumber(_ raw: String, roleLabel: String) {
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.filter(\.isNumber).count >= 6 else {
+            showToast("Nomor telepon \(roleLabel) tidak tersedia")
+            return
         }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIPasteboard.general.string = clean
+        showToast("Nomor \(roleLabel) disalin: \(clean)")
     }
 }
 
@@ -1171,148 +1292,199 @@ struct LoginView: View {
     @State private var isLoading = false
     @State private var errorMsg: String?
 
+    private let domainChips = ["@customs.go.id", "@kemenkeu.go.id", "@gmail.com", "@yahoo.com"]
+    private let forbiddenChars = CharacterSet(charactersIn: "*'\"!=()[]")
+
     var body: some View {
         ZStack {
-            SiapColors.light.headerGradient.ignoresSafeArea()
+            LinearGradient(
+                colors: [colors.headerBrandStart, colors.headerBrandEnd],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
 
             ScrollView {
-                VStack(spacing: 22) {
-                    Spacer(minLength: 36)
+                VStack(spacing: 18) {
+                    Spacer(minLength: 24)
 
-                    VStack(spacing: 10) {
+                    VStack(spacing: 9) {
                         Image("SiapLogo")
                             .resizable()
                             .scaledToFit()
                             .frame(width: 96, height: 96)
-                            .shadow(color: Color.black.opacity(0.35), radius: 12, y: 6)
+                            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                    .stroke(colors.headerOnBrandAccent.opacity(0.85), lineWidth: 1.5)
+                            )
+                            .shadow(color: Color.black.opacity(0.35), radius: 14, y: 6)
 
                         Text("SIAP NEO")
-                            .font(.system(size: 28, weight: .heavy, design: .rounded))
+                            .font(.system(size: 27, weight: .heavy, design: .rounded))
                             .foregroundStyle(.white)
 
-                        Text("KPU Bea dan Cukai Tipe A Tanjung Priok")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(SiapColors.hintOnNavy)
+                        Text("Sistem Informasi Pemeriksa Fisik Barang")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(colors.headerOnBrandMuted)
 
-                        Text("Sistem Informasi Pemeriksaan Fisik • v\(app.currentAppVersion)")
-                            .font(.system(size: 11, weight: .bold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(SiapColors.brandAmber.opacity(0.2))
-                            .foregroundStyle(SiapColors.brandAmber)
-                            .clipShape(Capsule())
+                        Text("KPU Bea dan Cukai Tipe A Tanjung Priok")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(colors.headerOnBrandMuted.opacity(0.82))
                     }
 
-                    VStack(alignment: .leading, spacing: 15) {
-                        Text("Masuk Akun Pemeriksa")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(colors.textPrimary)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Username / Email SIAP")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(colors.textSecondary)
-                            HStack(spacing: 8) {
-                                Image(systemName: "person.fill")
-                                    .foregroundStyle(colors.primaryAction)
-                                TextField("Masukkan username SIAP", text: $username)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .foregroundStyle(colors.textPrimary)
-                                if !username.isEmpty {
-                                    Button { username = "" } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .foregroundStyle(colors.textHint)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(13)
-                            .background(colors.surfaceElevated)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(colors.cardBorder, lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    VStack(spacing: 0) {
+                        // Branded Gradient Form Header (Matches Android v2 LoginScreenKt)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Masuk ke Akun Pemeriksa")
+                                .font(.system(size: 16.5, weight: .bold))
+                                .foregroundStyle(colors.headerOnBrand)
+                            Text("Gunakan alamat email dinas atau email terdaftar Anda")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(colors.headerOnBrandMuted)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 14)
+                        .background(
+                            LinearGradient(
+                                colors: [colors.headerBrandStart, colors.headerBrandEnd],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Password")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(colors.textSecondary)
-                            HStack(spacing: 8) {
-                                Image(systemName: "lock.fill")
-                                    .foregroundStyle(colors.primaryAction)
-                                if showPassword {
-                                    TextField("Masukkan password", text: $password)
+                        VStack(alignment: .leading, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Email")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(colors.inkMuted)
+                                HStack(spacing: 8) {
+                                    Image(systemName: "envelope.fill")
+                                        .foregroundStyle(colors.secondary)
+                                    TextField("nama@kemenkeu.go.id", text: $username)
+                                        .keyboardType(.emailAddress)
                                         .textInputAutocapitalization(.never)
                                         .autocorrectionDisabled()
-                                        .foregroundStyle(colors.textPrimary)
-                                } else {
-                                    SecureField("Masukkan password", text: $password)
-                                        .foregroundStyle(colors.textPrimary)
+                                        .foregroundStyle(colors.ink)
+                                    if !username.isEmpty {
+                                        Button { username = "" } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .foregroundStyle(colors.inkMuted)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
                                 }
-                                Button { showPassword.toggle() } label: {
-                                    Image(systemName: showPassword ? "eye.slash.fill" : "eye.fill")
-                                        .foregroundStyle(colors.textSecondary)
+                                .padding(12)
+                                .background(colors.surfaceContainer)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(colors.border, lineWidth: 1)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                                // Quick Email Domain Chips (NEW in v2.0.0)
+                                TpsFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+                                    ForEach(domainChips, id: \.self) { dom in
+                                        Button {
+                                            let base = username.split(separator: "@").first.map(String.init) ?? username
+                                            username = base.trimmingCharacters(in: .whitespaces) + dom
+                                        } label: {
+                                            Text(dom)
+                                                .font(.system(size: 10.5, weight: .bold))
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 4)
+                                                .background(colors.accentContainer)
+                                                .foregroundStyle(colors.onAccentContainer)
+                                                .clipShape(Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.top, 2)
                             }
-                            .padding(13)
-                            .background(colors.surfaceElevated)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(colors.cardBorder, lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
 
-                        Toggle(isOn: $rememberUser) {
-                            Text("Ingat Username")
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(colors.textPrimary)
-                        }
-                        .tint(colors.primaryAction)
-
-                        if let errorMsg {
-                            HStack(spacing: 8) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                Text(errorMsg).font(.system(size: 12.5, weight: .medium))
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Password")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(colors.inkMuted)
+                                HStack(spacing: 8) {
+                                    Image(systemName: "lock.fill")
+                                        .foregroundStyle(colors.secondary)
+                                    if showPassword {
+                                        TextField("Masukkan password", text: $password)
+                                            .textInputAutocapitalization(.never)
+                                            .autocorrectionDisabled()
+                                            .foregroundStyle(colors.ink)
+                                    } else {
+                                        SecureField("Masukkan password", text: $password)
+                                            .foregroundStyle(colors.ink)
+                                    }
+                                    Button { showPassword.toggle() } label: {
+                                        Image(systemName: showPassword ? "eye.slash.fill" : "eye.fill")
+                                            .foregroundStyle(colors.inkMuted)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(showPassword ? "Sembunyikan Password" : "Tampilkan Password")
+                                }
+                                .padding(12)
+                                .background(colors.surfaceContainer)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(colors.border, lineWidth: 1)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
-                            .foregroundStyle(colors.danger)
-                            .padding(11)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(colors.danger.opacity(0.14))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(colors.danger.opacity(0.35), lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
 
-                        SiapFilledButton(
-                            isLoading ? "Menghubungkan ke SIAP..." : "Masuk",
-                            icon: isLoading ? nil : "arrow.right.circle.fill",
-                            bg: colors.primaryAction,
-                            fg: colors.onPrimaryAction,
-                            isLoading: isLoading
-                        ) {
-                            Task { await performLogin() }
+                            Toggle(isOn: $rememberUser) {
+                                Text("Ingat Email Pemeriksa")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(colors.ink)
+                            }
+                            .tint(colors.secondary)
+
+                            if let errorMsg {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                    Text(errorMsg).font(.system(size: 12, weight: .medium))
+                                }
+                                .foregroundStyle(colors.statusSiapFg)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(colors.statusSiapBg)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+
+                            SiapFilledButton(
+                                isLoading ? "Menghubungkan ke SIAP..." : "Masuk",
+                                icon: isLoading ? nil : "arrow.right.circle.fill",
+                                bg: colors.primary,
+                                fg: colors.onPrimary,
+                                isLoading: isLoading
+                            ) {
+                                Task { await performLogin() }
+                            }
+                            .disabled(isLoading)
                         }
-                        .disabled(isLoading || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
-                        .opacity(isLoading || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty ? 0.55 : 1.0)
+                        .padding(18)
+                        .background(colors.surface)
                     }
-                    .padding(20)
-                    .background(colors.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .stroke(colors.cardBorder, lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .stroke(colors.border.opacity(0.6), lineWidth: 1)
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .shadow(color: Color.black.opacity(0.32), radius: 22, y: 10)
+                    .shadow(color: Color.black.opacity(0.32), radius: 20, y: 8)
                     .padding(.horizontal, 16)
 
-                    Spacer(minLength: 28)
+                    // Footer Connectivity & Version
+                    HStack(spacing: 6) {
+                        Circle().fill(Color(hex: 0x34D399)).frame(width: 7, height: 7)
+                        Text("Internet tersambung  •  v\(app.currentAppVersion)")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(colors.headerOnBrandMuted)
+                    }
+                    .padding(.bottom, 24)
                 }
             }
         }
@@ -1324,10 +1496,18 @@ struct LoginView: View {
     }
 
     private func performLogin() async {
+        let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanUser.isEmpty || password.isEmpty {
+            errorMsg = "Email / Password tidak boleh kosong"
+            return
+        }
+        if cleanUser.rangeOfCharacter(from: forbiddenChars) != nil {
+            errorMsg = "Email mengandung karakter yang tidak diizinkan"
+            return
+        }
         isLoading = true
         errorMsg = nil
         defer { isLoading = false }
-        let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let sess = try await SiapApiClient.shared.login(username: cleanUser, password: password)
             if rememberUser { app.rememberedUsername = cleanUser }
@@ -1346,6 +1526,7 @@ struct LoginView: View {
 
 struct HomeDashboardView: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject private var uiPrefs = SiapV2UiPrefs.shared
     let colors: SiapColors
 
     @State private var batalTarget: PibDocument?
@@ -1357,114 +1538,145 @@ struct HomeDashboardView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                // Row 1: Exact Android Daftar PIB [N] | Diperbarui HH.mm + Refresh
-                HStack(spacing: 8) {
-                    Text("Daftar PIB")
-                        .font(.system(size: 16.5, weight: .bold))
-                        .foregroundStyle(colors.textPrimary)
-
-                    Text("\(app.pibs.count)")
-                        .font(.system(size: 13, weight: .heavy, design: .rounded))
-                        .frame(minWidth: 24, minHeight: 24)
-                        .padding(.horizontal, 5)
-                        .background(SiapColors.brandAmber)
-                        .foregroundStyle(Color(hex: 0x0B131D))
-                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-                    Spacer()
-
-                    if !app.lastUpdatedText.isEmpty {
-                        Text(app.lastUpdatedText)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(colors.textSecondary)
-                            .lineLimit(1)
+            VStack(alignment: .leading, spacing: 10) {
+                // V2 Top Dark Command Bar (Matches Android HomeCardsAndListsKt)
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 5) {
+                            Text("IP")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(colors.headerOnBrand)
+                            Text("\(app.pibs.count) Dok")
+                                .font(.system(size: 12.5, weight: .heavy))
+                                .foregroundStyle(SiapColors.brandAmber)
+                        }
+                        if !app.lastUpdatedText.isEmpty {
+                            Text(app.lastUpdatedText)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(colors.headerOnBrandMuted)
+                                .lineLimit(1)
+                        }
                     }
 
+                    Spacer(minLength: 4)
+
+                    // Redist Button
+                    Button {
+                        app.preselectedRedistPib = nil
+                        app.showRedistSheet = true
+                    } label: {
+                        Text("Redist")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .frame(height: 34)
+                            .background(colors.searchActionBg)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .stroke(colors.searchFieldBorder, lineWidth: 1)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    // Hold Button (Amber Solid)
+                    Button {
+                        app.showHoldSheet = true
+                    } label: {
+                        Text("Hold")
+                            .font(.system(size: 11.5, weight: .heavy))
+                            .foregroundStyle(Color(hex: 0x1E1202))
+                            .padding(.horizontal, 10)
+                            .frame(height: 34)
+                            .background(SiapColors.brandAmber)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    // Layout Segmented Toggle: Grid 2-Col vs Daftar Ringkas
+                    HStack(spacing: 2) {
+                        Button {
+                            uiPrefs.homeLayoutIsList = false
+                        } label: {
+                            Image(systemName: "square.grid.2x2.fill")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .frame(width: 28, height: 28)
+                                .background(!uiPrefs.homeLayoutIsList ? colors.headerOnBrand : Color.clear)
+                                .foregroundStyle(!uiPrefs.homeLayoutIsList ? colors.commandBarBg : colors.headerOnBrandMuted)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            uiPrefs.homeLayoutIsList = true
+                        } label: {
+                            Image(systemName: "list.bullet")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .frame(width: 28, height: 28)
+                                .background(uiPrefs.homeLayoutIsList ? colors.headerOnBrand : Color.clear)
+                                .foregroundStyle(uiPrefs.homeLayoutIsList ? colors.commandBarBg : colors.headerOnBrandMuted)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(3)
+                    .background(colors.searchActionBg)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    // Refresh Button
                     Button {
                         Task { await app.loadPibs() }
                     } label: {
                         Group {
                             if app.isLoadingPibs {
-                                ProgressView()
-                                    .tint(SiapColors.brandAmber)
-                                    .scaleEffect(0.8)
+                                ProgressView().tint(colors.headerOnBrandAccent).scaleEffect(0.75)
                             } else {
                                 Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 17, weight: .bold))
-                                    .foregroundStyle(SiapColors.brandAmber)
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundStyle(.white)
                             }
                         }
-                        .frame(width: 28, height: 28)
+                        .frame(width: 34, height: 34)
+                        .background(colors.searchActionBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .disabled(app.isLoadingPibs)
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-
-                // Row 2: Exact Android Redist & Hold Quick Action Row
-                HStack(spacing: 10) {
-                    Button {
-                        app.showRedistSheet = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.left.arrow.right")
-                                .font(.system(size: 13, weight: .bold))
-                            Text("Redist")
-                                .font(.system(size: 13.5, weight: .bold))
-                        }
-                        .foregroundStyle(SiapColors.brandAmber)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(colors.isDark ? Color(hex: 0x132231) : colors.surface)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(SiapColors.brandAmber.opacity(colors.isDark ? 0.85 : 0.9), lineWidth: 1.3)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        app.showHoldSheet = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "pause.circle.fill")
-                                .font(.system(size: 14, weight: .bold))
-                            Text("Hold")
-                                .font(.system(size: 13.5, weight: .bold))
-                        }
-                        .foregroundStyle(SiapColors.brandSky)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(colors.isDark ? Color(hex: 0x132231) : colors.surface)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(SiapColors.brandSky.opacity(colors.isDark ? 0.85 : 0.9), lineWidth: 1.3)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                }
+                .padding(.leading, 12)
+                .padding(.trailing, 6)
+                .padding(.vertical, 6)
+                .background(colors.commandBarBg)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(colors.isDark ? colors.commandBarBorder : Color.clear, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .padding(.horizontal, 12)
+                .padding(.top, 10)
 
-                // Row 3: Exact Android Loading / EmptyStateCard / 2-Column PibGridCard Grid
+                if app.isLoadingPibs && !app.pibs.isEmpty {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                        .tint(colors.secondary)
+                        .padding(.horizontal, 12)
+                }
+
+                // Loading / Empty / Grid or Daftar Ringkas
                 if app.isLoadingPibs && app.pibs.isEmpty {
                     VStack(spacing: 12) {
-                        ProgressView().tint(SiapColors.brandAmber).scaleEffect(1.1)
+                        ProgressView().tint(colors.secondary).scaleEffect(1.1)
                         Text("Memuat daftar PIB dari server SIAP...")
                             .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(colors.textSecondary)
+                            .foregroundStyle(colors.inkMuted)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 48)
                 } else if app.pibs.isEmpty {
-                    // Exact Android EmptyStateCard
                     VStack(spacing: 10) {
                         Text("Belum ada dokumen PIB aktif. Tarik ke bawah untuk memuat ulang.")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(colors.textHint)
+                            .font(.system(size: 14.5, weight: .medium))
+                            .foregroundStyle(colors.inkMuted)
                             .multilineTextAlignment(.center)
                         if let err = app.lastPibError, !err.isEmpty {
                             Text(err)
@@ -1477,14 +1689,26 @@ struct HomeDashboardView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 28)
                     .background(colors.surface)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(colors.divider, lineWidth: 1)
-                    )
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .padding(.horizontal, 12)
-                    .padding(.top, 6)
+                    .padding(.top, 4)
+                } else if uiPrefs.homeLayoutIsList {
+                    // V2 Daftar Ringkas (PibCompactListCard)
+                    LazyVStack(spacing: 8) {
+                        ForEach(app.pibs) { doc in
+                            PibCompactListCardView(
+                                doc: doc,
+                                colors: colors,
+                                onTap: { app.openPib(doc) },
+                                onBatal: { batalTarget = doc },
+                                onRedist: { app.openRedistFormForPib(doc) }
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 12)
                 } else {
+                    // V2 Grid 2-Column (PibGridCard)
                     LazyVGrid(columns: gridColumns, spacing: 8) {
                         ForEach(app.pibs) { doc in
                             PibGridCardView(
@@ -1492,24 +1716,14 @@ struct HomeDashboardView: View {
                                 colors: colors,
                                 isCompact: app.isCompact,
                                 onTap: { app.openPib(doc) },
-                                onWhatsAppPfpd: {
-                                    app.openWhatsApp(
-                                        phone: doc.noHpPfpd,
-                                        message: "Yth. \(doc.namaPfpd), konfirmasi pemeriksaan fisik PIB \(doc.noPib) (\(doc.importir))."
-                                    )
-                                },
-                                onWhatsAppPj: {
-                                    app.openWhatsApp(
-                                        phone: doc.hpPj,
-                                        message: "Selamat pagi/siang \(doc.namaPj), mohon kesiapan pemeriksaan fisik PIB \(doc.noPib) (\(doc.importir)) di TPS \(doc.kodeTps)."
-                                    )
-                                },
-                                onBatal: { batalTarget = doc }
+                                onWhatsAppPfpd: { app.openWhatsAppForPib(doc, role: .pfpd) },
+                                onWhatsAppPj: { app.openWhatsAppForPib(doc, role: .pic) },
+                                onBatal: { batalTarget = doc },
+                                onRedist: { app.openRedistFormForPib(doc) }
                             )
                         }
                     }
                     .padding(.horizontal, 12)
-                    .padding(.top, 2)
                 }
             }
             .padding(.bottom, 20)
@@ -1547,6 +1761,161 @@ struct HomeDashboardView: View {
     }
 }
 
+/// Exact Port of Android v2.0.0 PibCompactListCard (Daftar Ringkas Mode with Inline PFPD | PJ WA & Long-Press Copy Strip)
+struct PibCompactListCardView: View {
+    @EnvironmentObject var app: AppState
+    let doc: PibDocument
+    let colors: SiapColors
+    let onTap: () -> Void
+    let onBatal: () -> Void
+    let onRedist: () -> Void
+
+    private var hasPfpdPhone: Bool { doc.noHpPfpd.filter(\.isNumber).count >= 6 }
+    private var hasPjPhone: Bool { doc.hpPj.filter(\.isNumber).count >= 6 }
+
+    var body: some View {
+        let st = colors.statusBadgeStyle(for: doc.status)
+        let contType = doc.cleanedContainerType.isEmpty ? (doc.isLclDefault ? "LCL" : "FCL") : doc.cleanedContainerType
+
+        VStack(alignment: .leading, spacing: 0) {
+            // Top Status Strip
+            HStack(spacing: 6) {
+                Text("\(doc.status.isEmpty ? "AKTIF" : doc.status.uppercased()) · \(contType)")
+                    .font(.system(size: 10.5, weight: .heavy))
+                    .foregroundStyle(st.fg)
+                    .lineLimit(1)
+                Spacer()
+                let ip = SiapV2BerandaFilter.cleanServerField(doc.ipCeisa, default: "")
+                if !ip.isEmpty {
+                    Text("IP \(ip)")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(st.fg.opacity(0.85))
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(st.bg)
+
+            VStack(alignment: .leading, spacing: 6) {
+                // Row 1: PIB + Date | TPS
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(doc.noPib)
+                        .font(.system(size: 15.5, weight: .heavy, design: .rounded))
+                        .foregroundStyle(colors.ink)
+                    Text(doc.tglPibFormatted)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(colors.inkMuted)
+                    Spacer()
+                    Text(doc.tpsCardText)
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(colors.secondary)
+                        .lineLimit(1)
+                }
+
+                // Row 2: Importir (1 line)
+                Text(doc.importir == "-" || doc.importir.isEmpty ? "IMPORTIR -" : doc.importir.uppercased())
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(colors.ink)
+                    .lineLimit(1)
+
+                // Row 3: Inline PFPD | PJ Split Contact Strip (Tap = WA, Long-Press = Copy)
+                HStack(spacing: 0) {
+                    HStack(spacing: 4) {
+                        Text(doc.pfpdCardText)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(colors.ink)
+                            .lineLimit(1)
+                        if hasPfpdPhone {
+                            Text("· WA")
+                                .font(.system(size: 10.5, weight: .heavy))
+                                .foregroundStyle(colors.statusProsesFg)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if hasPfpdPhone { app.openWhatsAppForPib(doc, role: .pfpd) }
+                    }
+                    .onLongPressGesture {
+                        app.copyPhoneNumber(doc.noHpPfpd, roleLabel: "PFPD")
+                    }
+
+                    Rectangle().fill(colors.outline.opacity(0.45)).frame(width: 1, height: 18)
+
+                    HStack(spacing: 4) {
+                        Text(doc.cleanedNamaPj)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(colors.ink)
+                            .lineLimit(1)
+                        if hasPjPhone {
+                            Text("· WA")
+                                .font(.system(size: 10.5, weight: .heavy))
+                                .foregroundStyle(colors.statusProsesFg)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if hasPjPhone { app.openWhatsAppForPib(doc, role: .pic) }
+                    }
+                    .onLongPressGesture {
+                        app.copyPhoneNumber(doc.hpPj, roleLabel: "PJ")
+                    }
+                }
+                .background(colors.surfaceContainer.opacity(0.6))
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(colors.outline.opacity(0.45), lineWidth: 0.9))
+
+                // Row 4: Flags + Rincian pill
+                HStack(spacing: 6) {
+                    if app.isKendalaSubmitted(for: doc) {
+                        V2StatusChip(text: "✓ Kendala", tone: .pending, colors: colors)
+                    }
+                    if app.isBarconSubmitted(for: doc) {
+                        V2StatusChip(text: "Barcon", tone: .proses, colors: colors)
+                    }
+                    if doc.isReadOnlyActionsHidden {
+                        V2StatusChip(text: "Terkunci", tone: .neutral, colors: colors)
+                    }
+                    Spacer()
+                    Button(action: onTap) {
+                        Text("Rincian")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(colors.secondary)
+                            .padding(.horizontal, 10)
+                            .frame(height: 26)
+                            .background(colors.surface)
+                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(colors.secondary.opacity(0.7), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(10)
+        }
+        .background(colors.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(colors.border, lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
+        .contextMenu {
+            if !doc.isReadOnlyActionsHidden {
+                Button(role: .destructive) { onBatal() } label: {
+                    Label("Batalkan Pemeriksaan PIB", systemImage: "nosign")
+                }
+                Button { onRedist() } label: {
+                    Label("Redist Dokumen", systemImage: "arrow.left.arrow.right")
+                }
+            }
+        }
+    }
+}
+
 struct HomeMetricBox: View {
     let label: String
     let value: String
@@ -1579,6 +1948,7 @@ struct PibGridCardView: View {
     let onWhatsAppPfpd: () -> Void
     let onWhatsAppPj: () -> Void
     let onBatal: () -> Void
+    var onRedist: (() -> Void)? = nil
 
     private var statusHeaderInfo: (label: String, bg: Color, fg: Color) {
         let s = doc.status.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -1742,6 +2112,16 @@ struct PibGridCardView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
+            if !doc.isReadOnlyActionsHidden {
+                Button(role: .destructive) { onBatal() } label: {
+                    Label("Batalkan Pemeriksaan PIB", systemImage: "nosign")
+                }
+                if let onRedist {
+                    Button { onRedist() } label: {
+                        Label("Redist Dokumen", systemImage: "arrow.left.arrow.right")
+                    }
+                }
+            }
             if !doc.noHpPfpd.isEmpty && doc.noHpPfpd != "-" {
                 Button { onWhatsAppPfpd() } label: {
                     Label("WhatsApp PFPD", systemImage: "message.fill")
@@ -1752,9 +2132,6 @@ struct PibGridCardView: View {
                     Label("WhatsApp PJ", systemImage: "message.fill")
                 }
             }
-            Button(role: .destructive) { onBatal() } label: {
-                Label("Batalkan Pemeriksaan", systemImage: "xmark.circle")
-            }
         }
     }
 }
@@ -1763,11 +2140,13 @@ struct PibGridCardView: View {
 
 struct HeaderPibFclPanel: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject private var offlineStore = OfflinePhotoStore.shared
     let pib: PibDocument
     let colors: SiapColors
 
-    @State private var isRincianExpanded = true
-    @State private var isLampiranExpanded = true
+    @State private var isLampiranExpanded = false
+    @State private var showDokumenDrawer = false
+    @State private var showKontakDrawer = false
     @State private var containers: [ContainerItem] = []
     @State private var isLoadingContainers = false
     @State private var dokapLinks: [String: String] = [:]
@@ -1784,188 +2163,115 @@ struct HeaderPibFclPanel: View {
 
     private var modeLabel: String { pib.isLclDefault ? "LCL" : "FCL" }
 
+    private let containerGridCols = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
+    ]
+
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 12) {
-                    // Collapsible Card: RINCIAN DOKUMEN PIB (FCL/LCL)
-                    VStack(spacing: 0) {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                isRincianExpanded.toggle()
+                    // Compact Atensi Banner if present
+                    if pib.hasAtensi {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(colors.warningBoxText)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("ATENSI PFPD")
+                                    .font(.system(size: 10, weight: .heavy))
+                                    .foregroundStyle(colors.warningBoxText)
+                                Text(pib.atensi)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(colors.warningBoxText)
                             }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "doc.text.fill")
-                                    .foregroundStyle(SiapColors.brandAmber)
-                                Text("RINCIAN DOKUMEN PIB (\(modeLabel))")
-                                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                                    .foregroundStyle(.white)
-                                Spacer()
-                                SiapStatusChip(text: pib.status, colors: colors)
-                                Image(systemName: isRincianExpanded ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(SiapColors.hintOnNavy)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .background(colors.cardGradient)
                         }
-                        .buttonStyle(.plain)
-
-                        if isRincianExpanded {
-                            VStack(spacing: 8) {
-                                SiapMetaRow(label: "No. / Tanggal PIB", value: "\(pib.noPib) / \(SiapCrypto.formatDisplayDate(pib.tglPib))", colors: colors)
-                                SiapMetaRow(label: "Importir", value: pib.importir, colors: colors)
-                                SiapMetaRow(label: "Lokasi TPS", value: pib.kodeTps, colors: colors)
-                                SiapMetaRow(label: "Kode Tiket", value: pib.kodeTiket, colors: colors)
-                                SiapMetaRow(label: "IP CEISA", value: pib.ipCeisa, colors: colors)
-                                SiapMetaRow(label: "Jenis / Persen", value: "\(pib.jenisKontainer) • \(pib.persentasePeriksa)", colors: colors)
-                                SiapMetaRow(label: "Jumlah Item", value: pib.jumlahItem, colors: colors)
-                                if !pib.barcon.isEmpty && pib.barcon != "-" {
-                                    SiapMetaRow(label: "Barang Contoh", value: pib.barcon, colors: colors)
-                                }
-                                if !pib.nomorBap.isEmpty && pib.nomorBap != "-" {
-                                    SiapMetaRow(label: "Nomor BAP", value: "\(pib.nomorBap) (\(SiapCrypto.formatDisplayDate(pib.tglBap)))", colors: colors)
-                                }
-                                if !pib.pendampingan.isEmpty && pib.pendampingan != "-" {
-                                    SiapMetaRow(label: "Pendampingan", value: "\(pib.pendampingan) \(pib.namaPendamping)", colors: colors)
-                                }
-
-                                // PFPD & PJ with direct WA buttons
-                                Divider().overlay(colors.divider)
-
-                                HStack(spacing: 8) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Nama PFPD").font(.system(size: 11)).foregroundStyle(colors.textHint)
-                                        Text(pib.namaPfpd).font(.system(size: 13, weight: .semibold)).foregroundStyle(colors.textPrimary)
-                                    }
-                                    Spacer()
-                                    if !pib.noHpPfpd.isEmpty && pib.noHpPfpd != "-" {
-                                        Button {
-                                            app.openWhatsApp(phone: pib.noHpPfpd, message: "Yth. \(pib.namaPfpd), update pemeriksaan PIB \(pib.noPib) (\(pib.importir)).")
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                Image(systemName: "message.fill")
-                                                Text("WA PFPD")
-                                            }
-                                            .font(.system(size: 11.5, weight: .bold))
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 6)
-                                            .background(colors.success.opacity(0.16))
-                                            .foregroundStyle(colors.success)
-                                            .clipShape(Capsule())
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-
-                                HStack(spacing: 8) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Pengurus / PJ").font(.system(size: 11)).foregroundStyle(colors.textHint)
-                                        Text(pib.namaPj).font(.system(size: 13, weight: .semibold)).foregroundStyle(colors.textPrimary)
-                                    }
-                                    Spacer()
-                                    if !pib.hpPj.isEmpty && pib.hpPj != "-" {
-                                        Button {
-                                            app.openWhatsApp(phone: pib.hpPj, message: "Halo \(pib.namaPj), mohon kesiapan pemeriksaan fisik PIB \(pib.noPib) di TPS \(pib.kodeTps).")
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                Image(systemName: "message.fill")
-                                                Text("WA PJ")
-                                            }
-                                            .font(.system(size: 11.5, weight: .bold))
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 6)
-                                            .background(colors.success.opacity(0.16))
-                                            .foregroundStyle(colors.success)
-                                            .clipShape(Capsule())
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-
-                                if pib.hasAtensi {
-                                    HStack(alignment: .top, spacing: 8) {
-                                        Image(systemName: "exclamationmark.triangle.fill")
-                                            .foregroundStyle(colors.warningBoxText)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text("ATENSI PFPD")
-                                                .font(.system(size: 10.5, weight: .heavy))
-                                                .foregroundStyle(colors.warningBoxText)
-                                            Text(pib.atensi)
-                                                .font(.system(size: 12.5, weight: .semibold))
-                                                .foregroundStyle(colors.warningBoxText)
-                                        }
-                                    }
-                                    .padding(10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(colors.warningBoxBg)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(colors.warningBoxBorder.opacity(0.6), lineWidth: 1)
-                                    )
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                            }
-                            .padding(14)
-                            .background(colors.surface)
-                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(colors.warningBoxBg)
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(colors.warningBoxBorder.opacity(0.6), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
                     }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .stroke(colors.cardBorder, lineWidth: 1)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                    .padding(.horizontal, 12)
-                    .padding(.top, 10)
 
-                    // Pemeriksaan Selesai Banner with "Buat BAP" pill (Exact port of Android HeaderPibFclPanel$9$1$4)
-                    if isReadyForBap {
+                    // Top BAP Banner (Mutually Exclusive: Published BAP vs Ready to Create BAP)
+                    if hasPublishedBap {
                         HStack(spacing: 10) {
                             Image(systemName: "checkmark.seal.fill")
                                 .font(.system(size: 18, weight: .bold))
-                                .foregroundStyle(colors.secondary)
+                                .foregroundStyle(colors.statusSelesaiFg)
+                            Text("Dokumen BAP Telah Terbit")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundStyle(colors.statusSelesaiFg)
+                            Spacer(minLength: 4)
+                            Button {
+                                if let u = resolveBapUrl() {
+                                    openResolvedDoc(title: "BAP • \(pib.noPib)", url: u)
+                                } else {
+                                    Task { await app.openBapForPib(pib) }
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "doc.text.fill").font(.system(size: 11.5, weight: .bold))
+                                    Text("Buka BAP").font(.system(size: 12, weight: .bold))
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(colors.primary)
+                                .foregroundStyle(colors.onPrimary)
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(colors.statusSelesaiBg)
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(colors.statusSelesaiFg.opacity(0.35), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .padding(.horizontal, 12)
+                        .padding(.top, pib.hasAtensi ? 0 : 8)
+                    } else if isReadyForBap {
+                        HStack(spacing: 10) {
+                            Image(systemName: "pencil.and.list.clipboard")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(colors.statusPendingFg)
                             Text("Pemeriksaan Selesai")
                                 .font(.system(size: 13.5, weight: .bold))
-                                .foregroundStyle(colors.textPrimary)
+                                .foregroundStyle(colors.statusPendingFg)
                             Spacer(minLength: 4)
                             Button {
                                 app.openBapBuilder(for: pib)
                             } label: {
                                 HStack(spacing: 5) {
-                                    Image(systemName: "square.and.pencil")
-                                        .font(.system(size: 12, weight: .bold))
-                                    Text("Buat BAP")
-                                        .font(.system(size: 12.5, weight: .bold))
+                                    Image(systemName: "doc.badge.plus").font(.system(size: 11.5, weight: .bold))
+                                    Text("Buat BAP").font(.system(size: 12, weight: .bold))
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
-                                .background(SiapColors.brandTeal)
-                                .foregroundStyle(.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .background(colors.secondary)
+                                .foregroundStyle(colors.onSecondary)
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                             }
                             .buttonStyle(.plain)
                         }
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 10)
-                        .background(colors.surface)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                .stroke(colors.secondary.opacity(0.45), lineWidth: 1)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                         .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(colors.statusPendingBg)
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(colors.statusPendingFg.opacity(0.35), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .padding(.horizontal, 12)
+                        .padding(.top, pib.hasAtensi ? 0 : 8)
                     }
 
-                    // Aju Barcon & Kendala/Temuan Bar (Matches Android Selesai/BAP workflow)
+                    // Aju Barcon & Kendala/Temuan Quick Bar
                     HStack(spacing: 8) {
                         let barconDone = app.isBarconSubmitted(for: pib)
                         SiapFilledButton(
-                            barconDone ? "Barcon Diajukan" : "Aju Barcon",
+                            barconDone ? "Barcon ✓" : "Aju Barcon",
                             icon: barconDone ? "checkmark.circle.fill" : "shippingbox.fill",
-                            bg: barconDone ? colors.success : colors.primaryAction,
-                            fg: barconDone ? (colors.isDark ? Color(hex: 0x052E16) : .white) : colors.onPrimaryAction
+                            bg: barconDone ? colors.successSolid : colors.primary,
+                            fg: barconDone ? .white : colors.onPrimary
                         ) {
                             app.openBarconForm(for: pib)
                         }
@@ -1980,39 +2286,46 @@ struct HeaderPibFclPanel: View {
                         }
                     }
                     .padding(.horizontal, 12)
+                    .padding(.top, (!pib.hasAtensi && !hasPublishedBap && !isReadyForBap) ? 10 : 0)
 
-                    // Container List Section (Matches Daftar Kontainer (N))
+                    // Container Grid Section (Roomier v2 2-Column Grid — Opens Dedicated Galeri Terpisah!)
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("Daftar Kontainer (\(containers.count))")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(colors.textPrimary)
+                                .font(.system(size: 15.5, weight: .bold))
+                                .foregroundStyle(colors.ink)
                             Spacer()
                             Button {
-                                showAddContainer.toggle()
+                                Task { await loadDetails() }
                             } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "plus.circle.fill")
-                                    Text("Input")
+                                Group {
+                                    if isLoadingContainers {
+                                        ProgressView().tint(colors.secondary).scaleEffect(0.75)
+                                    } else {
+                                        Image(systemName: "arrow.clockwise")
+                                            .font(.system(size: 14, weight: .bold))
+                                            .foregroundStyle(colors.secondary)
+                                    }
                                 }
-                                .font(.system(size: 12, weight: .bold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(colors.primaryContainer)
-                                .foregroundStyle(colors.onPrimaryContainer)
-                                .clipShape(Capsule())
+                                .frame(width: 34, height: 34)
+                                .background(colors.surfaceContainer)
+                                .clipShape(Circle())
                             }
                             .buttonStyle(.plain)
 
                             Button {
-                                Task { await loadDetails() }
+                                showAddContainer.toggle()
                             } label: {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(colors.primaryAction)
-                                    .padding(6)
+                                Text("+ Kontainer")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .padding(.horizontal, 11)
+                                    .frame(height: 34)
+                                    .background(pib.isReadOnlyActionsHidden ? colors.surfaceContainer : colors.secondary)
+                                    .foregroundStyle(pib.isReadOnlyActionsHidden ? colors.inkMuted : colors.onSecondary)
+                                    .clipShape(Capsule())
                             }
                             .buttonStyle(.plain)
+                            .disabled(pib.isReadOnlyActionsHidden)
                         }
                         .padding(.horizontal, 14)
 
@@ -2022,15 +2335,22 @@ struct HeaderPibFclPanel: View {
                                     .textInputAutocapitalization(.characters)
                                     .autocorrectionDisabled()
                                     .font(.system(size: 13.5, design: .monospaced))
-                                    .foregroundStyle(colors.textPrimary)
+                                    .foregroundStyle(colors.ink)
                                     .padding(11)
-                                    .background(colors.surfaceElevated)
+                                    .background(colors.surface)
+                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(colors.border, lineWidth: 1))
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                                 Button {
                                     let tok = manualContainer.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
                                     guard !tok.isEmpty else { return }
-                                    app.openUpload(pib: pib, nokon: tok, containers: containers)
+                                    app.openGallery(
+                                        pib: pib,
+                                        nokon: tok,
+                                        isLcl: tok == "LCL" || pib.isLclDefault,
+                                        containerItem: nil,
+                                        allContainers: containers
+                                    )
                                     manualContainer = ""
                                     showAddContainer = false
                                 } label: {
@@ -2038,8 +2358,8 @@ struct HeaderPibFclPanel: View {
                                         .font(.system(size: 13, weight: .bold))
                                         .padding(.horizontal, 14)
                                         .padding(.vertical, 11)
-                                        .background(colors.primaryAction)
-                                        .foregroundStyle(colors.onPrimaryAction)
+                                        .background(colors.primary)
+                                        .foregroundStyle(colors.onPrimary)
                                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
@@ -2047,50 +2367,62 @@ struct HeaderPibFclPanel: View {
                             .padding(.horizontal, 12)
                         }
 
-                        if isLoadingContainers {
+                        if isLoadingContainers && containers.isEmpty {
                             HStack(spacing: 10) {
-                                ProgressView().tint(colors.primaryAction)
+                                ProgressView().tint(colors.secondary)
                                 Text("Memuat daftar kontainer...")
                                     .font(.system(size: 13))
-                                    .foregroundStyle(colors.textSecondary)
+                                    .foregroundStyle(colors.inkMuted)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 24)
                         } else if containers.isEmpty {
                             VStack(spacing: 10) {
-                                Text("Belum ada kontainer terdaftar (atau dokumen LCL).")
+                                let offCount = offlineStore.count(forKodeTiket: pib.kodeTiket, nokon: "LCL", isLcl: true)
+                                Text("Dokumen \(modeLabel) — ketuk untuk membuka Galeri & Foto Pemeriksaan.")
                                     .font(.system(size: 13))
-                                    .foregroundStyle(colors.textSecondary)
+                                    .foregroundStyle(colors.inkMuted)
+                                    .multilineTextAlignment(.center)
+                                if offCount > 0 {
+                                    V2StatusChip(text: "\(offCount) foto offline", tone: .pending, colors: colors, icon: "icloud.slash")
+                                }
                                 SiapFilledButton(
-                                    "Upload Foto Pemeriksaan (\(modeLabel))",
-                                    icon: "camera.fill",
-                                    bg: colors.primaryAction,
-                                    fg: colors.onPrimaryAction
+                                    "Buka Galeri Pemeriksaan (\(modeLabel))",
+                                    icon: "photo.on.rectangle.angled",
+                                    bg: colors.primary,
+                                    fg: colors.onPrimary
                                 ) {
-                                    app.openUpload(pib: pib, nokon: pib.isLclDefault ? "LCL" : "KONTAINER", containers: containers)
+                                    app.openGallery(
+                                        pib: pib,
+                                        nokon: pib.isLclDefault ? "LCL" : "KONTAINER",
+                                        isLcl: pib.isLclDefault,
+                                        containerItem: nil,
+                                        allContainers: containers
+                                    )
                                 }
                                 .frame(maxWidth: 280)
                             }
                             .padding(16)
                             .frame(maxWidth: .infinity)
                             .background(colors.surface)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(colors.cardBorder, lineWidth: 1)
-                            )
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.border, lineWidth: 1))
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .padding(.horizontal, 12)
                         } else {
-                            ForEach(containers) { c in
-                                ContainerCardRow(container: c, colors: colors) {
-                                    app.openUpload(pib: pib, nokon: c.noContainer, containers: containers)
+                            // V2 2-Column ContainerGridCard Layout
+                            LazyVGrid(columns: containerGridCols, spacing: 10) {
+                                ForEach(containers) { c in
+                                    let onCount = app.onlinePhotoCounts["\(pib.kodeTiket)_\(c.noContainer)"]
+                                    let offCount = offlineStore.count(forKodeTiket: pib.kodeTiket, nokon: c.noContainer, isLcl: false)
+                                    let pos = app.containerLocations[c.noContainer.uppercased()]
+                                    v2ContainerGridCard(container: c, onlineCount: onCount, offlineCount: offCount, tpsPos: pos)
                                 }
-                                .padding(.horizontal, 12)
                             }
+                            .padding(.horizontal, 12)
                         }
                     }
 
-                    // Lampiran Dokumen Section (Merged SIAP FB get_dokumen + SIAP 3.0 pendok_mk/get_jenis_dokumen + BAP)
+                    // Lampiran Dokumen Section (Collapsible, compact by default since Dokumen drawer is in bottom dock)
                     VStack(spacing: 0) {
                         Button {
                             withAnimation(.easeInOut(duration: 0.2)) {
@@ -2099,193 +2431,190 @@ struct HeaderPibFclPanel: View {
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "paperclip")
-                                    .foregroundStyle(colors.primaryAction)
+                                    .foregroundStyle(colors.secondary)
                                 Text("Lampiran Dokumen (\(allLampiranRows.count))")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(colors.textPrimary)
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundStyle(colors.ink)
                                 Spacer()
                                 if isLoadingAttachments {
-                                    ProgressView().tint(colors.primaryAction).scaleEffect(0.8)
+                                    ProgressView().tint(colors.secondary).scaleEffect(0.75)
                                 }
-                                Button {
-                                    Task { await loadAttachments() }
-                                } label: {
-                                    Image(systemName: "arrow.clockwise")
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundStyle(colors.primaryAction)
-                                        .padding(4)
-                                }
-                                .buttonStyle(.plain)
                                 Image(systemName: isLampiranExpanded ? "chevron.up" : "chevron.down")
                                     .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(colors.textHint)
+                                    .foregroundStyle(colors.inkMuted)
                             }
                             .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .background(colors.surfaceElevated)
+                            .padding(.vertical, 11)
+                            .background(colors.surface)
                         }
                         .buttonStyle(.plain)
 
                         if isLampiranExpanded {
-                            VStack(spacing: 8) {
-                                if isLoadingAttachments && allLampiranRows.isEmpty {
-                                    HStack(spacing: 8) {
-                                        ProgressView().tint(colors.primaryAction)
-                                        Text("Mengambil lampiran dari SIAP FB & SIAP 3.0...")
-                                            .font(.system(size: 12.5))
-                                            .foregroundStyle(colors.textSecondary)
-                                    }
-                                    .padding(.vertical, 10)
-                                } else if allLampiranRows.isEmpty {
-                                    VStack(spacing: 6) {
-                                        Text("Belum ada lampiran ditemukan untuk PIB \(pib.noPib).")
-                                            .font(.system(size: 12.5))
-                                            .foregroundStyle(colors.textHint)
-                                        if let note = attachmentNote {
-                                            Text(note)
-                                                .font(.system(size: 11.5))
-                                                .foregroundStyle(colors.warning)
-                                                .multilineTextAlignment(.center)
-                                        }
-                                    }
-                                    .padding(.vertical, 8)
+                            VStack(spacing: 7) {
+                                if allLampiranRows.isEmpty {
+                                    Text(isLoadingAttachments ? "Mengambil lampiran dari SIAP 3.0..." : "Belum ada lampiran ditemukan untuk PIB \(pib.noPib).")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(colors.inkMuted)
+                                        .padding(.vertical, 8)
                                 } else {
                                     ForEach(allLampiranRows) { row in
                                         Button {
                                             app.activeDokap = DokapTarget(title: row.title, url: row.url)
                                         } label: {
-                                            HStack(spacing: 10) {
-                                                Image(systemName: "doc.richtext.fill")
-                                                    .font(.system(size: 17))
-                                                    .foregroundStyle(colors.primaryAction)
-                                                    .frame(width: 32, height: 32)
-                                                    .background(colors.primaryContainer)
-                                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
+                                            HStack(spacing: 9) {
                                                 VStack(alignment: .leading, spacing: 2) {
-                                                    Text(row.title)
-                                                        .font(.system(size: 13, weight: .bold))
-                                                        .foregroundStyle(colors.textPrimary)
-                                                        .lineLimit(2)
+                                                    Text(CompactAttachmentTitleHelper.compactTitle(rawNama: row.title, rawJenis: row.subtitle))
+                                                        .font(.system(size: 12.5, weight: .bold))
+                                                        .foregroundStyle(colors.ink)
+                                                        .lineLimit(1)
                                                     if !row.subtitle.isEmpty {
                                                         Text(row.subtitle)
-                                                            .font(.system(size: 11))
-                                                            .foregroundStyle(colors.textHint)
+                                                            .font(.system(size: 10.5))
+                                                            .foregroundStyle(colors.inkMuted)
                                                             .lineLimit(1)
                                                     }
                                                 }
                                                 Spacer()
-                                                Text("Lihat")
-                                                    .font(.system(size: 11.5, weight: .bold))
+                                                Text("LIHAT")
+                                                    .font(.system(size: 11, weight: .bold))
                                                     .padding(.horizontal, 10)
-                                                    .padding(.vertical, 5)
-                                                    .background(colors.primaryAction)
-                                                    .foregroundStyle(colors.onPrimaryAction)
-                                                    .clipShape(Capsule())
+                                                    .padding(.vertical, 6)
+                                                    .background(colors.accentContainer)
+                                                    .foregroundStyle(colors.onAccentContainer)
+                                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                             }
-                                            .padding(10)
-                                            .background(colors.surfaceElevated)
-                                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                            .padding(9)
+                                            .background(colors.surfaceContainer)
+                                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                         }
                                         .buttonStyle(.plain)
                                     }
                                 }
                             }
-                            .padding(12)
+                            .padding(11)
                             .background(colors.surface)
                         }
                     }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(colors.cardBorder, lineWidth: 1)
-                    )
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .padding(.horizontal, 12)
                 }
-                .padding(.bottom, 20)
+                .padding(.bottom, 16)
             }
 
-            // Sticky Bottom Action Bar (Exact port of Android PibDocumentBottomActionBar!)
-            VStack(spacing: 8) {
-                // Row 1: Dokap Quick Pills (PIB | INV/PL | B/L | BAP or Buat BAP)
+            // V2 Animated Drawers Directly Above Bottom Action Bar
+            if showDokumenDrawer {
                 HStack(spacing: 6) {
-                    DokapPillButton(title: "PIB", icon: "doc.text.fill", available: resolvePibUrl() != nil, colors: colors) {
+                    drawerDocBtn("PIB", color: colors.isDark ? Color(hex: 0x60A5FA) : Color(hex: 0x1D4ED8)) {
+                        showDokumenDrawer = false
                         openResolvedDoc(title: "Dokumen PIB \(pib.noPib)", url: resolvePibUrl())
                     }
-                    DokapPillButton(title: "INV/PL", icon: "list.bullet.rectangle", available: resolvePlUrl() != nil, colors: colors) {
+                    drawerDocBtn("INV/PL", color: colors.isDark ? Color(hex: 0x34D399) : Color(hex: 0x0E5A36)) {
+                        showDokumenDrawer = false
                         openResolvedDoc(title: "INV / PL • \(pib.noPib)", url: resolvePlUrl())
                     }
-                    DokapPillButton(title: "B/L", icon: "ferry.fill", available: resolveBlUrl() != nil, colors: colors) {
+                    drawerDocBtn("B/L", color: colors.isDark ? Color(hex: 0xC084FC) : Color(hex: 0x7C3AED)) {
+                        showDokumenDrawer = false
                         openResolvedDoc(title: "B/L • \(pib.noPib)", url: resolveBlUrl())
                     }
                     if hasPublishedBap {
-                        DokapPillButton(title: "BAP", icon: "checkmark.seal.fill", available: true, colors: colors) {
+                        drawerDocBtn("BAP", color: colors.isDark ? Color(hex: 0xFACC15) : Color(hex: 0xB87A00)) {
+                            showDokumenDrawer = false
                             if let u = resolveBapUrl() {
                                 openResolvedDoc(title: "BAP • \(pib.noPib)", url: u)
                             } else {
                                 Task { await app.openBapForPib(pib) }
                             }
                         }
-                    } else {
-                        DokapPillButton(
-                            title: "Buat BAP",
-                            icon: isReadyForBap ? "square.and.pencil" : "lock.fill",
-                            available: isReadyForBap,
-                            colors: colors
-                        ) {
-                            if isReadyForBap {
-                                app.openBapBuilder(for: pib)
-                            } else {
-                                app.showToast(SiapBapStatusHelper.bapBuilderLockedMessage(status: effectiveStatus))
-                            }
+                    } else if isReadyForBap {
+                        drawerDocBtn("Buat BAP", color: colors.secondary) {
+                            showDokumenDrawer = false
+                            app.openBapBuilder(for: pib)
                         }
                     }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 7)
+                .background(colors.surfaceContainer)
+                .overlay(alignment: .top) { Rectangle().fill(colors.border).frame(height: 1) }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
 
-                // Row 2: TTD PJ | Selesai Periksa | Batal
+            if showKontakDrawer {
                 HStack(spacing: 8) {
-                    SiapOutlinedButton("TTD PJ", icon: "signature", color: colors.secondary, bg: colors.surfaceElevated) {
-                        showTtdSheet = true
-                    }
-                    .frame(width: 104)
-
-                    SiapFilledButton(
-                        "Selesai Periksa",
-                        icon: "checkmark.seal.fill",
-                        bg: colors.success,
-                        fg: colors.isDark ? Color(hex: 0x052E16) : .white,
-                        isLoading: isSubmittingAction
-                    ) {
-                        showSelesaiConfirm = true
+                    contactPillButton(role: "PFPD", name: pib.pfpdCardText, icon: "message.fill") {
+                        showKontakDrawer = false
+                        app.openWhatsAppForPib(pib, role: .pfpd)
+                    } onLongPress: {
+                        app.copyPhoneNumber(pib.noHpPfpd, roleLabel: "PFPD")
                     }
 
-                    Button {
-                        showBatalConfirm = true
-                    } label: {
-                        Image(systemName: "xmark.octagon.fill")
-                            .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(colors.danger)
-                            .frame(width: 44, height: 44)
-                            .background(colors.danger.opacity(0.14))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(colors.danger.opacity(0.5), lineWidth: 1.2)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    contactPillButton(role: "PJ", name: pib.cleanedNamaPj, icon: "person.wave.2.fill") {
+                        showKontakDrawer = false
+                        app.openWhatsAppForPib(pib, role: .pic)
+                    } onLongPress: {
+                        app.copyPhoneNumber(pib.hpPj, roleLabel: "PJ")
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 7)
+                .background(colors.surfaceContainer)
+                .overlay(alignment: .top) { Rectangle().fill(colors.border).frame(height: 1) }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
-            .background(
-                colors.surface
-                    .ignoresSafeArea(edges: .bottom)
-            )
-            .overlay(alignment: .top) {
-                Rectangle().fill(colors.divider).frame(height: 0.75)
+
+            // V2 5-Button Dock Row (Rincian | Dokumen | Kontak | TTD | Selesai)
+            HStack(spacing: 5) {
+                compactDockBtn("Rincian", icon: "info.circle.fill", active: app.isHeaderRincianExpanded) {
+                    showDokumenDrawer = false
+                    showKontakDrawer = false
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        app.isHeaderRincianExpanded.toggle()
+                    }
+                }
+                compactDockBtn("Dokumen", icon: showDokumenDrawer ? "chevron.up" : "folder.fill", active: showDokumenDrawer) {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        showKontakDrawer = false
+                        showDokumenDrawer.toggle()
+                    }
+                }
+                compactDockBtn("Kontak", icon: showKontakDrawer ? "chevron.up" : "person.2.fill", active: showKontakDrawer) {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        showDokumenDrawer = false
+                        showKontakDrawer.toggle()
+                    }
+                }
+                compactDockBtn("TTD", icon: "signature", active: false, disabled: pib.isReadOnlyActionsHidden) {
+                    showDokumenDrawer = false
+                    showKontakDrawer = false
+                    showTtdSheet = true
+                }
+                Button {
+                    showDokumenDrawer = false
+                    showKontakDrawer = false
+                    showSelesaiConfirm = true
+                } label: {
+                    VStack(spacing: 3) {
+                        if isSubmittingAction {
+                            ProgressView().tint(.white).scaleEffect(0.75)
+                        } else {
+                            Image(systemName: "checkmark.seal.fill").font(.system(size: 14, weight: .bold))
+                        }
+                        Text("Selesai").font(.system(size: 10.5, weight: .bold)).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(pib.isReadOnlyActionsHidden ? colors.surfaceContainer : colors.dangerSolid)
+                    .foregroundStyle(pib.isReadOnlyActionsHidden ? colors.inkMuted : .white)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(pib.isReadOnlyActionsHidden || isSubmittingAction)
             }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 7)
+            .background(colors.surface.ignoresSafeArea(edges: .bottom))
+            .overlay(alignment: .top) { Rectangle().fill(colors.border).frame(height: 1) }
         }
         .task(id: pib.kodeTiket) {
             await loadDetails()
@@ -2311,6 +2640,150 @@ struct HeaderPibFclPanel: View {
         } message: {
             Text("Batalkan pemeriksaan untuk PIB No. \(pib.noPib)?")
         }
+    }
+
+    private func v2ContainerGridCard(container: ContainerItem, onlineCount: Int?, offlineCount: Int, tpsPos: String?) -> some View {
+        let instr = SiapV2BerandaFilter.cleanServerField(container.instruksiLorong, default: "Periksa")
+        let hasLorong = instr.uppercased().contains("LORONG")
+
+        return Button {
+            app.openGallery(
+                pib: pib,
+                nokon: container.noContainer,
+                isLcl: false,
+                containerItem: container,
+                allContainers: containers
+            )
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 4) {
+                        Text(container.noContainer)
+                            .font(.system(size: 13.5, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(colors.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Spacer(minLength: 2)
+                        if !container.ukuranContainer.isEmpty && container.ukuranContainer != "-" {
+                            Text("UK \(container.ukuranContainer)")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(colors.surfaceContainer)
+                                .foregroundStyle(colors.ink)
+                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(colors.border, lineWidth: 0.8))
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                        }
+                    }
+
+                    if offlineCount > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "icloud.slash").font(.system(size: 10.5, weight: .bold))
+                            Text("\(offlineCount) foto offline").font(.system(size: 10.5, weight: .bold))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(colors.statusPendingBg)
+                        .foregroundStyle(colors.statusPendingFg)
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+
+                    if let pos = tpsPos, !pos.isEmpty {
+                        HStack(spacing: 3) {
+                            Image(systemName: "mappin.and.ellipse").font(.system(size: 10)).foregroundStyle(colors.secondary)
+                            Text(pos).font(.system(size: 10.5, weight: .medium)).foregroundStyle(colors.inkMuted).lineLimit(1)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading)
+
+                // Footer strip: PhotoCamera count | Instruksi
+                HStack(spacing: 0) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "camera.fill").font(.system(size: 12)).foregroundStyle(colors.ink)
+                        Text(onlineCount.map(String.init) ?? "…")
+                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            .foregroundStyle(colors.ink)
+                    }
+                    .padding(.horizontal, 9)
+
+                    Rectangle().fill(colors.border).frame(width: 1, height: 22)
+
+                    Text(instr)
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(hasLorong ? colors.statusProsesFg : colors.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 5)
+                }
+                .frame(minHeight: 36)
+                .background(colors.surfaceContainer.opacity(0.48))
+                .overlay(alignment: .top) { Rectangle().fill(colors.border).frame(height: 1) }
+            }
+            .background(colors.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(colors.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func drawerDocBtn(_ title: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity)
+                .frame(height: 38)
+                .background(colors.surface)
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(color.opacity(0.45), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func contactPillButton(role: String, name: String, icon: String, onTap: @escaping () -> Void, onLongPress: @escaping () -> Void) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(colors.whatsappSolid)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(role)
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(colors.ink)
+                Text(name)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(colors.inkMuted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, minHeight: 46)
+        .background(colors.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(colors.border, lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
+        .onLongPressGesture(perform: onLongPress)
+    }
+
+    private func compactDockBtn(_ title: String, icon: String, active: Bool, disabled: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 14, weight: .bold))
+                Text(title).font(.system(size: 10.5, weight: .bold)).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(active ? colors.accentContainer : colors.surfaceContainer)
+            .foregroundStyle(disabled ? colors.inkMuted.opacity(0.55) : (active ? colors.onAccentContainer : colors.ink))
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
     }
 
     private struct LampiranRowItem: Identifiable {
@@ -2348,7 +2821,19 @@ struct HeaderPibFclPanel: View {
         async let dTask: [String: String] = (try? await SiapApiClient.shared.fetchDokumen(kodeTiket: pib.kodeTiket)) ?? [:]
         containers = await cTask
         dokapLinks = await dTask
+        app.selectedPibContainerCount = containers.count
         isLoadingContainers = false
+
+        // Preload online photo counts per container for v2 ContainerGridCard badges
+        let tiket = pib.kodeTiket
+        for c in containers {
+            Task {
+                if let imgs = try? await SiapApiClient.shared.fetchImages(kodeTiket: tiket, nokon: c.noContainer) {
+                    app.onlinePhotoCounts["\(tiket)_\(c.noContainer)"] = imgs.count
+                }
+            }
+        }
+
         await loadAttachments()
     }
 
@@ -4274,33 +4759,25 @@ struct DokapViewerPanel: View {
     let target: DokapTarget
     let colors: SiapColors
 
+    @StateObject private var pdfController = SiapPdfController()
     @State private var isLoading = true
     @State private var errorMsg: String?
     @State private var downloaded: SiapApiClient.DownloadedDocument?
     @State private var rotation = 0
     @State private var activeSheet: DokapSheet?
+    @State private var showSearchBar = false
+    @State private var searchInput = ""
+    @State private var showJumpPageDialog = false
+    @State private var jumpPageInput = ""
+    @State private var showZoomDialog = false
+    @State private var zoomInput = ""
+
+    private let zoomPresets = [100, 125, 150, 200, 300, 400]
 
     var body: some View {
         VStack(spacing: 0) {
-            // Document Toolbar (Rotate 90°, Reload, Print BAP, Share/Save PDF)
+            // Top Secondary Action Strip (Reload, Print, Share)
             HStack(spacing: 7) {
-                Button {
-                    rotation = (rotation + 90) % 360
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "rotate.right")
-                        Text("Putar")
-                    }
-                    .font(.system(size: 11.5, weight: .bold))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(colors.surfaceElevated)
-                    .foregroundStyle(colors.textPrimary)
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(downloaded == nil)
-
                 Button {
                     Task { await loadDocument() }
                 } label: {
@@ -4308,8 +4785,8 @@ struct DokapViewerPanel: View {
                         .font(.system(size: 12.5, weight: .bold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(colors.surfaceElevated)
-                        .foregroundStyle(colors.textPrimary)
+                        .background(colors.surfaceContainer)
+                        .foregroundStyle(colors.ink)
                         .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -4328,7 +4805,7 @@ struct DokapViewerPanel: View {
                         .font(.system(size: 12, weight: .bold))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
-                        .background(Color(hex: 0x16A34A))
+                        .background(colors.successSolid)
                         .foregroundStyle(.white)
                         .clipShape(Capsule())
                     }
@@ -4344,34 +4821,33 @@ struct DokapViewerPanel: View {
                         .font(.system(size: 12, weight: .bold))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
-                        .background(colors.primaryAction)
-                        .foregroundStyle(colors.onPrimaryAction)
+                        .background(colors.primary)
+                        .foregroundStyle(colors.onPrimary)
                         .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, 7)
             .background(colors.surface)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(colors.divider).frame(height: 0.75)
-            }
+            .overlay(alignment: .bottom) { Rectangle().fill(colors.border).frame(height: 1) }
 
-            // Document Content
-            ZStack {
-                colors.backdrop.ignoresSafeArea()
+            // Document Content + Floating v2 Search Card & Capsule Toolbar
+            ZStack(alignment: .bottom) {
+                colors.canvas.ignoresSafeArea()
 
                 if isLoading {
                     VStack(spacing: 12) {
-                        ProgressView().tint(colors.primaryAction).scaleEffect(1.2)
+                        ProgressView().tint(colors.secondary).scaleEffect(1.2)
                         Text("Mengunduh \(target.title)...")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(colors.textPrimary)
+                            .foregroundStyle(colors.ink)
                         Text("Menggunakan sesi terautentikasi SIAP 3.0")
                             .font(.system(size: 12))
-                            .foregroundStyle(colors.textHint)
+                            .foregroundStyle(colors.inkMuted)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let errorMsg {
                     VStack(spacing: 14) {
                         Image(systemName: "doc.badge.exclamationmark")
@@ -4379,14 +4855,14 @@ struct DokapViewerPanel: View {
                             .foregroundStyle(colors.danger)
                         Text("Gagal Memuat Dokumen")
                             .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(colors.textPrimary)
+                            .foregroundStyle(colors.ink)
                         Text(errorMsg)
                             .font(.system(size: 13))
-                            .foregroundStyle(colors.textSecondary)
+                            .foregroundStyle(colors.inkMuted)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 24)
                         HStack(spacing: 10) {
-                            SiapFilledButton("Coba Lagi", icon: "arrow.clockwise", bg: colors.primaryAction, fg: colors.onPrimaryAction) {
+                            SiapFilledButton("Coba Lagi", icon: "arrow.clockwise", bg: colors.primary, fg: colors.onPrimary) {
                                 Task { await loadDocument() }
                             }
                             .frame(width: 140)
@@ -4396,6 +4872,7 @@ struct DokapViewerPanel: View {
                             .frame(width: 140)
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let doc = downloaded {
                     if doc.isImage, let img = UIImage(contentsOfFile: doc.localURL.path) {
                         ScrollView([.horizontal, .vertical]) {
@@ -4405,16 +4882,243 @@ struct DokapViewerPanel: View {
                                 .rotationEffect(.degrees(Double(rotation)))
                                 .padding()
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
-                        SiapPdfKitView(url: doc.localURL, rotationDegrees: rotation)
+                        SiapPdfKitView(url: doc.localURL, rotationDegrees: rotation, controller: pdfController)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
+
+                    // V2 Docked Fast Search Card + Floating Bottom Capsule Toolbar
+                    VStack(spacing: 8) {
+                        if showSearchBar && !(downloaded?.isImage ?? true) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(colors.secondary)
+                                    TextField("Cari no kontainer, barang, teks...", text: $searchInput)
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(colors.ink)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        .onChange(of: searchInput) { val in
+                                            pdfController.scheduleSearch(val)
+                                        }
+                                        .onSubmit {
+                                            pdfController.nextMatch()
+                                        }
+
+                                    if !searchInput.isEmpty {
+                                        Button {
+                                            searchInput = ""
+                                            pdfController.clearSearch()
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .foregroundStyle(colors.inkMuted)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+
+                                    Button {
+                                        pdfController.prevMatch()
+                                    } label: {
+                                        Image(systemName: "chevron.up")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .frame(width: 30, height: 30)
+                                            .background(colors.surfaceContainer)
+                                            .foregroundStyle(colors.ink)
+                                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(pdfController.matchCount == 0)
+
+                                    Button {
+                                        pdfController.nextMatch()
+                                    } label: {
+                                        Image(systemName: "chevron.down")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .frame(width: 30, height: 30)
+                                            .background(colors.surfaceContainer)
+                                            .foregroundStyle(colors.ink)
+                                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(pdfController.matchCount == 0)
+                                }
+
+                                // Status / Match Counter Line (Matches Android v2 DocumentViewerKt)
+                                if pdfController.isSearching {
+                                    Text("Mencari teks dalam PDF...")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(colors.inkMuted)
+                                } else if pdfController.matchCount > 0 {
+                                    Text("\(pdfController.matchCount) temuan (\(pdfController.currentMatchIndex + 1)/\(pdfController.matchCount)) - Hal. \(pdfController.currentMatchPage)")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundStyle(Color(hex: 0x15803D))
+                                } else if pdfController.isLikelyScanned {
+                                    Text("Dokumen hasil scan gambar (tidak memuat teks digital)")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(Color(hex: 0xEA580C))
+                                } else if searchInput.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
+                                    Text("Tidak ditemukan kata kunci \"\(searchInput)\"")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(colors.inkMuted)
+                                }
+                            }
+                            .padding(10)
+                            .background(colors.surface)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(colors.border, lineWidth: 1))
+                            .shadow(color: Color.black.opacity(0.24), radius: 10, y: 4)
+                            .padding(.horizontal, 12)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+
+                        // Floating Dark Bottom Capsule Toolbar (Exact Port of Android v2 DocumentViewerKt)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 4) {
+                                if !(downloaded?.isImage ?? true) {
+                                    Button {
+                                        jumpPageInput = "\(pdfController.currentPage)"
+                                        showJumpPageDialog = true
+                                    } label: {
+                                        Text("\(pdfController.currentPage)/\(max(1, pdfController.totalPages))")
+                                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 10)
+                                            .frame(height: 36)
+                                            .background(Color.white.opacity(0.14))
+                                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Rectangle().fill(Color.white.opacity(0.28)).frame(width: 1, height: 22).padding(.horizontal, 2)
+
+                                    capsuleIconBtn("minus.magnifyingglass", disabled: pdfController.zoomPercent <= 100) {
+                                        pdfController.zoomOut()
+                                    }
+                                    capsuleIconBtn("plus.magnifyingglass", disabled: pdfController.zoomPercent >= 500) {
+                                        pdfController.zoomIn()
+                                    }
+                                    capsuleIconBtn("arrow.up.left.and.arrow.down.right", tint: pdfController.zoomPercent > 105 ? colors.headerOnBrandAccent : .white.opacity(0.4), disabled: pdfController.zoomPercent <= 105) {
+                                        pdfController.resetFit()
+                                    }
+
+                                    Button {
+                                        zoomInput = "\(pdfController.zoomPercent)"
+                                        showZoomDialog = true
+                                    } label: {
+                                        Text("\(pdfController.zoomPercent)%")
+                                            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 9)
+                                            .frame(height: 34)
+                                            .background(Color.white.opacity(0.14))
+                                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.white.opacity(0.28), lineWidth: 1))
+                                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Rectangle().fill(Color.white.opacity(0.28)).frame(width: 1, height: 22).padding(.horizontal, 2)
+
+                                    capsuleIconBtn(showSearchBar ? "xmark" : "magnifyingglass", tint: showSearchBar ? colors.headerOnBrandAccent : .white) {
+                                        withAnimation(.easeInOut(duration: 0.16)) {
+                                            showSearchBar.toggle()
+                                            if !showSearchBar {
+                                                searchInput = ""
+                                                pdfController.clearSearch()
+                                            }
+                                        }
+                                    }
+                                }
+
+                                capsuleIconBtn("rotate.right") {
+                                    rotation = (rotation + 90) % 360
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                        }
+                        .background(Color(hex: 0x0B1622).opacity(0.94))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1))
+                        .shadow(color: Color.black.opacity(0.35), radius: 10, y: 4)
+                        .padding(.horizontal, 12)
+                    }
+                    .padding(.bottom, 14)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .task(id: target.id) {
             await loadDocument()
+        }
+        .alert("Loncat ke Halaman", isPresented: $showJumpPageDialog) {
+            TextField("1 - \(max(1, pdfController.totalPages))", text: $jumpPageInput)
+                .keyboardType(.numberPad)
+            Button("Batal", role: .cancel) {}
+            Button("Buka") {
+                if let p = Int(jumpPageInput.trimmingCharacters(in: .whitespaces)) {
+                    pdfController.jumpToPage(p)
+                }
+            }
+        } message: {
+            Text("Masukkan nomor halaman (1 - \(max(1, pdfController.totalPages))):")
+        }
+        .sheet(isPresented: $showZoomDialog) {
+            VStack(spacing: 14) {
+                Text("Atur Persentase Zoom")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(colors.ink)
+                Text("Masukkan skala pembesaran layar (100% - 500%) atau pilih preset:")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(colors.inkMuted)
+                    .multilineTextAlignment(.center)
+
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    ForEach(zoomPresets, id: \.self) { pct in
+                        let active = pdfController.zoomPercent == pct
+                        Button {
+                            pdfController.setZoomPercent(pct)
+                            showZoomDialog = false
+                        } label: {
+                            Text("\(pct)%")
+                                .font(.system(size: 13, weight: .bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(active ? colors.primary : colors.surfaceContainer)
+                                .foregroundStyle(active ? colors.onPrimary : colors.ink)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    TextField("100 - 500", text: $zoomInput)
+                        .keyboardType(.numberPad)
+                        .font(.system(size: 14, weight: .bold, design: .monospaced))
+                        .padding(10)
+                        .background(colors.surfaceContainer)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                    Text("%").font(.system(size: 14, weight: .bold)).foregroundStyle(colors.inkMuted)
+                }
+
+                HStack(spacing: 10) {
+                    SiapOutlinedButton("Batal", color: colors.ink, bg: colors.surfaceContainer) {
+                        showZoomDialog = false
+                    }
+                    SiapFilledButton("Terapkan", bg: colors.primary, fg: colors.onPrimary) {
+                        if let v = Int(zoomInput.trimmingCharacters(in: .whitespaces)) {
+                            pdfController.setZoomPercent(v)
+                        }
+                        showZoomDialog = false
+                    }
+                }
+            }
+            .padding(18)
+            .background(colors.surface)
+            .presentationDetents([.height(310)])
         }
         .sheet(item: $activeSheet) { sheet in
             if let doc = downloaded {
@@ -4433,6 +5137,17 @@ struct DokapViewerPanel: View {
                 }
             }
         }
+    }
+
+    private func capsuleIconBtn(_ icon: String, tint: Color = .white, disabled: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(disabled ? Color.white.opacity(0.28) : tint)
+                .frame(width: 36, height: 36)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
     }
 
     private func loadDocument() async {
@@ -4561,21 +5276,47 @@ struct ManualPibSheet: View {
 
 struct LorongTabView: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject private var uiPrefs = SiapV2UiPrefs.shared
     let colors: SiapColors
 
     @State private var subMode = 0 // 0 = Daftar IP (SIAP 3.0), 1 = Instruksi Lorong
     @State private var ipQuery = ""
-    @State private var ipFilter = 0 // 0 = Semua, 1 = Sudah BAP, 2 = Belum BAP
+    @State private var statusFilter = "Semua" // Semua | Belum periksa | Sedang periksa | Selesai periksa | BAP terbit
+    @State private var tpsFilter = "Semua TPS"
+    @State private var contFilter = "Semua" // Semua | FCL | LCL
+    @State private var oldestFirst = false
     @State private var lorongQuery = ""
 
-    private var sudahBapCount: Int { app.assignedIps.filter(\.isSudahBap).count }
-    private var belumBapCount: Int { app.assignedIps.filter { !$0.isSudahBap }.count }
+    private var tpsOptions: [String] {
+        let unique = Set(app.assignedIps.map { SiapV2BerandaFilter.cleanServerField($0.tps, default: "") }.filter { !$0.isEmpty })
+        return ["Semua TPS"] + unique.sorted()
+    }
+
+    private var isFilterActive: Bool {
+        statusFilter != "Semua" || tpsFilter != "Semua TPS" || contFilter != "Semua" || oldestFirst
+    }
 
     private var filteredIps: [AssignedIpItem] {
         let q = ipQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return app.assignedIps.filter { item in
-            if ipFilter == 1 && !item.isSudahBap { return false }
-            if ipFilter == 2 && item.isSudahBap { return false }
+        let list = app.assignedIps.filter { item in
+            let stUp = item.status.uppercased()
+            switch statusFilter {
+            case "Belum periksa":
+                if !(stUp.contains("BELUM") || stUp == "IP" || stUp.contains("SIAP")) { return false }
+            case "Sedang periksa":
+                if !(stUp.contains("SEDANG") || stUp.contains("PROSES")) { return false }
+            case "Selesai periksa":
+                if !(!item.isSudahBap && (stUp.contains("SELESAI") || stUp.contains("BELUM BAP"))) { return false }
+            case "BAP terbit":
+                if !item.isSudahBap { return false }
+            default:
+                break
+            }
+            if tpsFilter != "Semua TPS" && item.tps.trimmingCharacters(in: .whitespacesAndNewlines) != tpsFilter {
+                return false
+            }
+            if contFilter == "FCL" && !item.jenisKontainer.uppercased().contains("FCL") { return false }
+            if contFilter == "LCL" && !item.jenisKontainer.uppercased().contains("LCL") { return false }
             if q.isEmpty { return true }
             return item.noPib.lowercased().contains(q)
                 || item.importir.lowercased().contains(q)
@@ -4583,6 +5324,7 @@ struct LorongTabView: View {
                 || item.kodeTiket.lowercased().contains(q)
                 || item.status.lowercased().contains(q)
         }
+        return oldestFirst ? list.reversed() : list
     }
 
     private var filteredLorong: [InstruksiLorongItem] {
@@ -4598,165 +5340,281 @@ struct LorongTabView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 10) {
-                // Mode Switcher: Daftar IP (Sudah Diperiksa) | Instruksi Lorong
-                HStack(spacing: 6) {
-                    BrowseSegmentPill(title: "Daftar IP (\(app.assignedIps.count))", active: subMode == 0, colors: colors) {
-                        subMode = 0
-                        if app.assignedIps.isEmpty { Task { await app.loadAssignedIps(query: ipQuery, reset: true) } }
-                    }
-                    BrowseSegmentPill(title: "Instruksi Lorong (\(app.lorongItems.count))", active: subMode == 1, colors: colors) {
-                        subMode = 1
-                        if app.lorongItems.isEmpty { Task { await app.loadLorong() } }
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-
-                if subMode == 0 {
-                    // Search + Server Search + Refresh
-                    HStack(spacing: 8) {
+            LazyVStack(spacing: 9) {
+                // V2 Top Dark Command Bar (Matches Android BrowsePibContent)
+                VStack(spacing: 7) {
+                    HStack(spacing: 6) {
                         HStack(spacing: 6) {
-                            Image(systemName: "magnifyingglass").foregroundStyle(colors.textHint)
-                            TextField("Cari No PIB, Importir, TPS...", text: $ipQuery)
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(colors.textPrimary)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .onSubmit { Task { await app.loadAssignedIps(query: ipQuery, reset: true) } }
-                            if !ipQuery.isEmpty {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(colors.searchFieldPlaceholder)
+                            TextField(
+                                "",
+                                text: subMode == 0 ? $ipQuery : $lorongQuery,
+                                prompt: Text(subMode == 0 ? "Cari No PIB / Importir" : "Cari Kontainer / PIB")
+                                    .foregroundColor(colors.searchFieldPlaceholder)
+                            )
+                            .font(.system(size: 13))
+                            .foregroundStyle(colors.searchFieldText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .onSubmit {
+                                if subMode == 0 {
+                                    Task { await app.loadAssignedIps(query: ipQuery, reset: true) }
+                                }
+                            }
+                            let curQ = subMode == 0 ? ipQuery : lorongQuery
+                            if !curQ.isEmpty {
                                 Button {
-                                    ipQuery = ""
-                                    Task { await app.loadAssignedIps(query: "", reset: true) }
+                                    if subMode == 0 {
+                                        ipQuery = ""
+                                        Task { await app.loadAssignedIps(query: "", reset: true) }
+                                    } else {
+                                        lorongQuery = ""
+                                    }
                                 } label: {
-                                    Image(systemName: "xmark.circle.fill").foregroundStyle(colors.textHint)
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(colors.searchFieldPlaceholder)
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(11)
-                        .background(colors.surface)
-                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .padding(.horizontal, 10)
+                        .frame(height: 36)
+                        .background(colors.searchFieldBg)
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(colors.searchFieldBorder, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
+                        // Density Segmented Toggle (Luas vs Sempit — Matches Android v2)
+                        if subMode == 0 {
+                            HStack(spacing: 2) {
+                                Button {
+                                    uiPrefs.assignedIpCompactDensity = false
+                                } label: {
+                                    Image(systemName: "rectangle.grid.1x2.fill")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .frame(width: 28, height: 28)
+                                        .background(!uiPrefs.assignedIpCompactDensity ? colors.headerOnBrand : Color.clear)
+                                        .foregroundStyle(!uiPrefs.assignedIpCompactDensity ? colors.commandBarBg : colors.headerOnBrandMuted)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    uiPrefs.assignedIpCompactDensity = true
+                                } label: {
+                                    Image(systemName: "list.bullet")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .frame(width: 28, height: 28)
+                                        .background(uiPrefs.assignedIpCompactDensity ? colors.headerOnBrand : Color.clear)
+                                        .foregroundStyle(uiPrefs.assignedIpCompactDensity ? colors.commandBarBg : colors.headerOnBrandMuted)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(3)
+                            .background(colors.searchActionBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+
+                        // Refresh
                         Button {
-                            Task { await app.loadAssignedIps(query: ipQuery, reset: true) }
+                            Task {
+                                if subMode == 0 {
+                                    await app.loadAssignedIps(query: ipQuery, reset: true)
+                                } else {
+                                    await app.loadLorong()
+                                }
+                            }
                         } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(colors.onPrimaryAction)
-                                .padding(11)
-                                .background(colors.primaryAction)
-                                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            Group {
+                                if app.isLoadingAssignedIps || app.isLoadingLorong {
+                                    ProgressView().tint(colors.headerOnBrandAccent).scaleEffect(0.75)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 13.5, weight: .bold))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            .frame(width: 36, height: 36)
+                            .background(colors.searchActionBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        .disabled(app.isLoadingAssignedIps)
+                        .disabled(app.isLoadingAssignedIps || app.isLoadingLorong)
                     }
-                    .padding(.horizontal, 12)
 
-                    // Status Filter Chips (Semua | Sudah BAP | Belum BAP)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 7) {
-                            IpFilterChip(title: "Terbaru (\(app.assignedIps.count))", active: ipFilter == 0, colors: colors) { ipFilter = 0 }
-                            IpFilterChip(title: "Sudah BAP (\(sudahBapCount))", active: ipFilter == 1, colors: colors) { ipFilter = 1 }
-                            IpFilterChip(title: "Belum BAP (\(belumBapCount))", active: ipFilter == 2, colors: colors) { ipFilter = 2 }
+                    // Row 2: Count + SubMode switcher
+                    HStack(spacing: 8) {
+                        Text(subMode == 0 ? "\(filteredIps.count) IP" : "\(filteredLorong.count) Kontainer")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(colors.headerOnBrand)
+                        Spacer()
+                        HStack(spacing: 4) {
+                            commandMiniTab("Daftar IP", active: subMode == 0) {
+                                subMode = 0
+                                if app.assignedIps.isEmpty { Task { await app.loadAssignedIps(query: ipQuery, reset: true) } }
+                            }
+                            commandMiniTab("Lorong", active: subMode == 1) {
+                                subMode = 1
+                                if app.lorongItems.isEmpty { Task { await app.loadLorong() } }
+                            }
                         }
-                        .padding(.horizontal, 12)
                     }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(colors.commandBarBg)
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.isDark ? colors.commandBarBorder : Color.clear, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+
+                if subMode == 0 {
+                    // V2 BrowseFilterBar (Status | TPS | FCL/LCL | Terbaru/Terlama | Reset)
+                    TpsFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+                        filterMenuPill(
+                            label: statusFilter == "Semua" ? "Status" : statusFilter,
+                            active: statusFilter != "Semua",
+                            options: ["Semua", "Belum periksa", "Sedang periksa", "Selesai periksa", "BAP terbit"],
+                            selection: $statusFilter
+                        )
+                        filterMenuPill(
+                            label: tpsFilter == "Semua TPS" ? "TPS" : tpsFilter,
+                            active: tpsFilter != "Semua TPS",
+                            options: tpsOptions,
+                            selection: $tpsFilter
+                        )
+                        filterMenuPill(
+                            label: contFilter == "Semua" ? "FCL/LCL" : contFilter,
+                            active: contFilter != "Semua",
+                            options: ["Semua", "FCL", "LCL"],
+                            selection: $contFilter
+                        )
+                        Button {
+                            oldestFirst.toggle()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.up.arrow.down").font(.system(size: 10, weight: .bold))
+                                Text(oldestFirst ? "Terlama" : "Terbaru").font(.system(size: 11, weight: .bold))
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(oldestFirst ? colors.accentContainer : colors.surface)
+                            .foregroundStyle(oldestFirst ? colors.onAccentContainer : colors.inkMuted)
+                            .overlay(Capsule().stroke(oldestFirst ? colors.secondary : colors.border, lineWidth: 1))
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        if isFilterActive {
+                            Button {
+                                statusFilter = "Semua"
+                                tpsFilter = "Semua TPS"
+                                contFilter = "Semua"
+                                oldestFirst = false
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "xmark").font(.system(size: 9.5, weight: .bold))
+                                    Text("Reset").font(.system(size: 11, weight: .bold))
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(colors.statusSiapBg)
+                                .foregroundStyle(colors.statusSiapFg)
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
 
                     if let err = app.assignedIpError {
                         HStack(spacing: 8) {
                             Image(systemName: "exclamationmark.triangle.fill")
                             Text(err).font(.system(size: 12))
                         }
-                        .foregroundStyle(colors.danger)
-                        .padding(11)
+                        .foregroundStyle(colors.statusSiapFg)
+                        .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(colors.danger.opacity(0.14))
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .background(colors.statusSiapBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .padding(.horizontal, 12)
                     }
 
                     if app.isLoadingAssignedIps && app.assignedIps.isEmpty {
                         VStack(spacing: 10) {
-                            ProgressView().tint(colors.primaryAction).scaleEffect(1.1)
+                            ProgressView().tint(colors.secondary).scaleEffect(1.1)
                             Text("Memuat Daftar IP Terbaru dari SIAP 3.0...")
                                 .font(.system(size: 13))
-                                .foregroundStyle(colors.textSecondary)
+                                .foregroundStyle(colors.inkMuted)
                         }
                         .padding(.vertical, 42)
                     } else if filteredIps.isEmpty {
                         VStack(spacing: 10) {
                             Image(systemName: "doc.text.magnifyingglass")
                                 .font(.system(size: 36))
-                                .foregroundStyle(colors.textHint)
+                                .foregroundStyle(colors.inkMuted)
                             Text("Belum ada Daftar IP ditemukan")
                                 .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(colors.textPrimary)
-                            SiapOutlinedButton("Muat Ulang Daftar IP", icon: "arrow.clockwise", color: colors.primaryAction) {
-                                Task { await app.loadAssignedIps(query: ipQuery, reset: true) }
+                                .foregroundStyle(colors.ink)
+                            if ipQuery.trimmingCharacters(in: .whitespaces).count >= 3 {
+                                SiapFilledButton("Cari '\(ipQuery)' di server", icon: "magnifyingglass", bg: colors.primary, fg: colors.onPrimary) {
+                                    Task { await app.loadAssignedIps(query: ipQuery, reset: true) }
+                                }
+                                .frame(maxWidth: 240)
                             }
-                            .frame(maxWidth: 210)
                         }
-                        .padding(26)
+                        .padding(24)
                         .frame(maxWidth: .infinity)
                         .background(colors.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .padding(.horizontal, 12)
                     } else {
                         ForEach(filteredIps) { item in
-                            AssignedIpCardView(item: item, colors: colors)
-                                .padding(.horizontal, 12)
+                            if uiPrefs.assignedIpCompactDensity {
+                                AssignedIpCompactCardView(item: item, colors: colors)
+                                    .padding(.horizontal, 12)
+                            } else {
+                                AssignedIpCardView(item: item, colors: colors)
+                                    .padding(.horizontal, 12)
+                            }
                         }
 
-                        if app.assignedIpHasMore {
-                            SiapOutlinedButton(
-                                app.isLoadingAssignedIps ? "Memuat..." : "Tampilkan 15 IP Lagi",
-                                icon: "plus.circle.fill",
-                                color: colors.primaryAction,
-                                bg: colors.surface
-                            ) {
+                        if app.assignedIpHasMore && app.assignedIps.count < 75 {
+                            Button {
                                 Task { await app.loadAssignedIps(query: ipQuery, reset: false) }
+                            } label: {
+                                Text(app.isLoadingAssignedIps ? "Memuat..." : "Tampilkan lebih banyak")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(colors.isDark ? Color(hex: 0x38BDF8) : Color(hex: 0x0284C7))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 42)
+                                    .background(colors.isDark ? Color(hex: 0x1E293B) : Color(hex: 0xF1F5F9))
+                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(colors.isDark ? Color(hex: 0x0284C7) : Color(hex: 0x38BDF8), lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
+                            .buttonStyle(.plain)
                             .disabled(app.isLoadingAssignedIps)
                             .padding(.horizontal, 12)
-                            .padding(.top, 4)
+                        }
+
+                        if ipQuery.trimmingCharacters(in: .whitespaces).count >= 3 {
+                            SiapFilledButton("Cari '\(ipQuery)' di server", icon: "magnifyingglass", bg: colors.primary, fg: colors.onPrimary) {
+                                Task { await app.loadAssignedIps(query: ipQuery, reset: true) }
+                            }
+                            .padding(.horizontal, 12)
                         }
                     }
                 } else {
-                    // Secondary Sub-Tab: Instruksi Lorong (detailkontainer_nip)
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(colors.textHint)
-                        TextField("Cari Kontainer, PIB, Instruksi...", text: $lorongQuery)
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(colors.textPrimary)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        if !lorongQuery.isEmpty {
-                            Button { lorongQuery = "" } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundStyle(colors.textHint)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        Button {
-                            Task { await app.loadLorong() }
-                        } label: {
-                            Image(systemName: "arrow.clockwise").foregroundStyle(colors.primaryAction)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(11)
-                    .background(colors.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, 12)
-
                     if app.isLoadingLorong && app.lorongItems.isEmpty {
-                        ProgressView("Memuat Instruksi Lorong...").tint(colors.primaryAction).padding(.top, 40)
+                        ProgressView("Memuat Instruksi Lorong...").tint(colors.secondary).padding(.top, 40)
                     } else if filteredLorong.isEmpty {
                         VStack(spacing: 10) {
-                            Image(systemName: "shippingbox").font(.system(size: 36)).foregroundStyle(colors.textHint)
-                            Text("Belum ada Instruksi Lorong").font(.system(size: 15, weight: .bold)).foregroundStyle(colors.textPrimary)
+                            Image(systemName: "shippingbox").font(.system(size: 36)).foregroundStyle(colors.inkMuted)
+                            Text("Belum ada Instruksi Lorong").font(.system(size: 15, weight: .bold)).foregroundStyle(colors.ink)
                         }
                         .padding(32)
                         .frame(maxWidth: .infinity)
@@ -4768,15 +5626,15 @@ struct LorongTabView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Text(item.noContainer)
-                                        .font(.system(size: 15.5, weight: .heavy, design: .monospaced))
-                                        .foregroundStyle(colors.textPrimary)
+                                        .font(.system(size: 15, weight: .heavy, design: .monospaced))
+                                        .foregroundStyle(colors.ink)
                                     if !item.ukuranContainer.isEmpty && item.ukuranContainer != "-" {
                                         Text("UK \(item.ukuranContainer)")
-                                            .font(.system(size: 11, weight: .bold))
+                                            .font(.system(size: 10.5, weight: .bold))
                                             .padding(.horizontal, 7)
                                             .padding(.vertical, 3)
-                                            .background(colors.primaryContainer)
-                                            .foregroundStyle(colors.onPrimaryContainer)
+                                            .background(colors.accentContainer)
+                                            .foregroundStyle(colors.onAccentContainer)
                                             .clipShape(Capsule())
                                     }
                                     Spacer()
@@ -4786,7 +5644,7 @@ struct LorongTabView: View {
                                 HStack(spacing: 8) {
                                     Text("PIB \(item.noPib) • \(SiapCrypto.formatDisplayDate(item.tglPib))")
                                         .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(colors.textSecondary)
+                                        .foregroundStyle(colors.inkMuted)
                                     Spacer()
                                     Button {
                                         UIPasteboard.general.string = item.noContainer
@@ -4809,10 +5667,10 @@ struct LorongTabView: View {
                                     SiapMetaRow(label: "Alasan", value: item.alasanLorong, colors: colors)
                                 }
                             }
-                            .padding(13)
+                            .padding(12)
                             .background(colors.surface)
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(colors.border, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .padding(.horizontal, 12)
                         }
                     }
@@ -4833,6 +5691,45 @@ struct LorongTabView: View {
             }
         }
     }
+
+    private func commandMiniTab(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .bold))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(active ? colors.headerOnBrand : colors.searchActionBg)
+                .foregroundStyle(active ? colors.commandBarBg : colors.headerOnBrandMuted)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func filterMenuPill(label: String, active: Bool, options: [String], selection: Binding<String>) -> some View {
+        Menu {
+            ForEach(options, id: \.self) { opt in
+                Button {
+                    selection.wrappedValue = opt
+                } label: {
+                    HStack {
+                        Text(opt)
+                        if selection.wrappedValue == opt { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(label).font(.system(size: 11, weight: .bold)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(active ? colors.accentContainer : colors.surface)
+            .foregroundStyle(active ? colors.onAccentContainer : colors.inkMuted)
+            .overlay(Capsule().stroke(active ? colors.secondary : colors.border, lineWidth: 1))
+            .clipShape(Capsule())
+        }
+    }
 }
 
 struct IpFilterChip: View {
@@ -4847,35 +5744,479 @@ struct IpFilterChip: View {
                 .font(.system(size: 12, weight: .bold))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(active ? colors.primaryAction : colors.surface)
-                .foregroundStyle(active ? colors.onPrimaryAction : colors.textSecondary)
-                .overlay(Capsule().stroke(active ? Color.clear : colors.cardBorder, lineWidth: 1))
+                .background(active ? colors.primary : colors.surface)
+                .foregroundStyle(active ? colors.onPrimary : colors.inkMuted)
+                .overlay(Capsule().stroke(active ? Color.clear : colors.border, lineWidth: 1))
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)
     }
 }
 
-// MARK: - Authentic Android AssignedIpCard (Dokumen Sudah Diperiksa + Aju Barcon + Lihat BAP + Kendala)
+// MARK: - V2 Daftar IP Leading Swipe-Right Action Drawer (Kendala/Temuan + Barcon)
+
+struct AssignedIpSwipeDrawerView: View {
+    let compact: Bool
+    let hasKendala: Bool
+    let hasTemuan: Bool
+    let barconSubmitted: Bool
+    let colors: SiapColors
+    let onKendala: () -> Void
+    let onBarcon: () -> Void
+
+    private var kendalaLabel: String {
+        if compact {
+            if hasKendala && hasTemuan { return "K&T ✓" }
+            if hasKendala { return "Kendala ✓" }
+            if hasTemuan { return "Temuan ✓" }
+            return "Kendala"
+        } else {
+            if hasKendala && hasTemuan { return "K&T ✓\nLapor" }
+            if hasKendala { return "Kendala ✓" }
+            if hasTemuan { return "Temuan ✓" }
+            return "Kendala /\nTemuan"
+        }
+    }
+
+    private var barconLabel: String {
+        if compact {
+            return barconSubmitted ? "Barcon ✓" : "Barcon"
+        } else {
+            return barconSubmitted ? "Barcon ✓" : "Aju Barcon"
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Button(action: onKendala) {
+                VStack(spacing: 2) {
+                    Image(systemName: (hasKendala || hasTemuan) ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .font(.system(size: compact ? 12 : 14, weight: .bold))
+                    Text(kendalaLabel)
+                        .font(.system(size: compact ? 10 : 10.5, weight: .bold))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 4)
+                .background((hasKendala || hasTemuan) ? Color(hex: 0xB45309) : colors.dangerSolid)
+                .clipShape(RoundedRectangle(cornerRadius: compact ? 8 : 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onBarcon) {
+                VStack(spacing: 2) {
+                    Image(systemName: barconSubmitted ? "checkmark.seal.fill" : "flask.fill")
+                        .font(.system(size: compact ? 12 : 14, weight: .bold))
+                    Text(barconLabel)
+                        .font(.system(size: compact ? 10 : 10.5, weight: .bold))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 4)
+                .background(barconSubmitted ? Color(hex: 0x059669) : colors.secondary)
+                .clipShape(RoundedRectangle(cornerRadius: compact ? 8 : 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(width: compact ? 84 : 96)
+    }
+}
+
+// MARK: - V2 Daftar IP Compact 3-Column Card (Exact Port of Android AssignedIpCompactCard)
+
+struct AssignedIpCompactCardView: View {
+    @EnvironmentObject var app: AppState
+    let item: AssignedIpItem
+    let colors: SiapColors
+
+    @State private var drawerOpen = false
+
+    var body: some View {
+        let pibDoc = item.toPibDocument()
+        let st = colors.statusBadgeStyle(for: item.status)
+        let barconDone = app.isBarconSubmitted(for: pibDoc)
+        let hasKendala = app.isKendalaSubmitted(for: pibDoc)
+        let hasTemuan = app.isTemuanSubmitted(for: pibDoc)
+
+        HStack(spacing: drawerOpen ? 6 : 0) {
+            if drawerOpen {
+                AssignedIpSwipeDrawerView(
+                    compact: true,
+                    hasKendala: hasKendala,
+                    hasTemuan: hasTemuan,
+                    barconSubmitted: barconDone,
+                    colors: colors,
+                    onKendala: { drawerOpen = false; app.openKendalaTemuanForm(for: pibDoc) },
+                    onBarcon: { drawerOpen = false; app.openBarconForm(for: pibDoc) }
+                )
+                .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+
+            // 3-Column Card
+            HStack(spacing: 0) {
+                // Left 26pt: More (⋮) / Close (✕) Toggle
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { drawerOpen.toggle() }
+                } label: {
+                    Image(systemName: drawerOpen ? "xmark" : "ellipsis")
+                        .rotationEffect(.degrees(drawerOpen ? 0 : 90))
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(drawerOpen ? colors.secondary : colors.inkMuted)
+                        .frame(width: 26)
+                        .frame(maxHeight: .infinity)
+                }
+                .buttonStyle(.plain)
+
+                Rectangle().fill(colors.border).frame(width: 1)
+
+                // Center Column
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(item.status.isEmpty ? "IP" : item.status.uppercased())
+                            .font(.system(size: 9.5, weight: .heavy))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(st.bg)
+                            .foregroundStyle(st.fg)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                        Text("· \(item.jenisKontainer)")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(colors.inkMuted)
+                        Spacer(minLength: 2)
+                        if !item.tps.isEmpty && item.tps != "-" {
+                            Text(item.tps)
+                                .font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(colors.accentContainer)
+                                .foregroundStyle(colors.onAccentContainer)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                                .lineLimit(1)
+                        }
+                    }
+
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(item.noPib)
+                            .font(.system(size: 13.5, weight: .heavy, design: .rounded))
+                            .foregroundStyle(colors.ink)
+                        Text(SiapCrypto.formatDisplayDate(item.tglPib))
+                            .font(.system(size: 10))
+                            .foregroundStyle(colors.inkMuted)
+                        Spacer()
+                        if !item.waktuIp.isEmpty && item.waktuIp != "-" {
+                            Text(item.waktuIp)
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(colors.inkMuted)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Text(item.importir)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(colors.ink)
+                        .lineLimit(1)
+
+                    // Inline Report Status Chips
+                    if hasKendala || hasTemuan || barconDone {
+                        HStack(spacing: 4) {
+                            if hasKendala && hasTemuan {
+                                V2StatusChip(text: "✓ K&T", tone: .proses, colors: colors)
+                            } else if hasTemuan {
+                                V2StatusChip(text: "✓ TEMUAN", tone: .proses, colors: colors)
+                            } else if hasKendala {
+                                V2StatusChip(text: "✓ KENDALA", tone: .pending, colors: colors)
+                            }
+                            if barconDone {
+                                V2StatusChip(text: "✓ BARCON", tone: .proses, colors: colors)
+                            }
+                        }
+                    }
+
+                    // Contact mini row
+                    HStack(spacing: 8) {
+                        if !item.namaPfpd.isEmpty && item.namaPfpd != "-" {
+                            Button {
+                                if item.hpPfpd.filter(\.isNumber).count >= 8 {
+                                    app.openWhatsAppForPib(pibDoc, role: .pfpd)
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text("PFPD \(item.namaPfpd)").font(.system(size: 10)).foregroundStyle(colors.inkMuted).lineLimit(1)
+                                    if item.hpPfpd.filter(\.isNumber).count >= 8 {
+                                        Circle().fill(colors.whatsappSolid).frame(width: 6, height: 6)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if !item.namaPj.isEmpty && item.namaPj != "-" {
+                            Button {
+                                if item.hpPj.filter(\.isNumber).count >= 8 {
+                                    app.openWhatsAppForPib(pibDoc, role: .pic)
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text("PJ \(item.namaPj)").font(.system(size: 10)).foregroundStyle(colors.inkMuted).lineLimit(1)
+                                    if item.hpPj.filter(\.isNumber).count >= 8 {
+                                        Circle().fill(colors.whatsappSolid).frame(width: 6, height: 6)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Rectangle().fill(colors.border).frame(width: 1)
+
+                // Right 78pt Column: BAP + (Rincian | Browse)
+                VStack(spacing: 5) {
+                    bapCompactButton(pibDoc: pibDoc)
+
+                    HStack(spacing: 4) {
+                        Button {
+                            openRincian(pibDoc: pibDoc)
+                        } label: {
+                            Text("Rincian")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(colors.ink)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 24)
+                                .background(colors.surfaceContainer)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            app.searchPibInBrowse(query: item.noPib, fromTps: false, origin: .daftarIp)
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(colors.onAccentContainer)
+                                .frame(width: 24, height: 24)
+                                .background(colors.accentContainer)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(5)
+                .frame(width: 82)
+            }
+            .background(colors.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(colors.border, lineWidth: 1))
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { val in
+                    guard abs(val.translation.width) > abs(val.translation.height) * 1.3 else { return }
+                    if val.translation.width > 48 {
+                        withAnimation(.easeInOut(duration: 0.18)) { drawerOpen = true }
+                    } else if val.translation.width < -48 {
+                        withAnimation(.easeInOut(duration: 0.18)) { drawerOpen = false }
+                    }
+                }
+        )
+    }
+
+    @ViewBuilder
+    private func bapCompactButton(pibDoc: PibDocument) -> some View {
+        if item.isSudahBap {
+            Button {
+                if let u = URL(string: item.linkCetakBap), !item.linkCetakBap.isEmpty {
+                    app.activeDokap = DokapTarget(title: "BAP • PIB \(item.noPib)", url: u)
+                } else {
+                    Task { await app.openBapForPib(pibDoc) }
+                }
+            } label: {
+                Text("BAP")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(colors.statusProsesFg)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 26)
+                    .background(colors.statusProsesBg)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        } else if item.canCreateBap {
+            Button {
+                app.openBapBuilder(item: item)
+            } label: {
+                Text("Buat BAP")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(colors.onSecondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 26)
+                    .background(colors.secondary)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        } else {
+            Button {
+                app.showToast("Selesaikan pemeriksaan fisik terlebih dahulu untuk membuat BAP")
+            } label: {
+                Text("Terkunci")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(colors.inkMuted)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 26)
+                    .background(colors.surfaceContainer)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func openRincian(pibDoc: PibDocument) {
+        if let existing = app.pibs.first(where: { $0.noPib.filter(\.isNumber) == item.noPib.filter(\.isNumber) }) {
+            app.openPib(existing)
+        } else {
+            app.openPib(pibDoc)
+        }
+    }
+}
+
+// MARK: - V2 Daftar IP Wide Card with Leading Swipe-Right Drawer & Status Chips (Exact Port of Android AssignedIpCard)
 
 struct AssignedIpCardView: View {
     @EnvironmentObject var app: AppState
     let item: AssignedIpItem
     let colors: SiapColors
 
+    @State private var drawerOpen = false
+
     var body: some View {
         let pibDoc = item.toPibDocument()
         let st = colors.statusBadgeStyle(for: item.status)
         let barconDone = app.isBarconSubmitted(for: pibDoc)
+        let hasKendala = app.isKendalaSubmitted(for: pibDoc)
+        let hasTemuan = app.isTemuanSubmitted(for: pibDoc)
 
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Rectangle()
-                    .fill(st.accent)
-                    .frame(width: 4.5)
+        HStack(spacing: drawerOpen ? 7 : 0) {
+            if drawerOpen {
+                AssignedIpSwipeDrawerView(
+                    compact: false,
+                    hasKendala: hasKendala,
+                    hasTemuan: hasTemuan,
+                    barconSubmitted: barconDone,
+                    colors: colors,
+                    onKendala: { drawerOpen = false; app.openKendalaTemuanForm(for: pibDoc) },
+                    onBarcon: { drawerOpen = false; app.openBarconForm(for: pibDoc) }
+                )
+                .transition(.move(edge: .leading).combined(with: .opacity))
+            }
 
-                VStack(alignment: .leading, spacing: 9) {
-                    // Tap header to open full Detail PIB / Lampiran / Foto
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Rectangle().fill(st.accent).frame(width: 4)
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text("PIB \(item.noPib)")
+                                        .font(.system(size: 16, weight: .heavy, design: .rounded))
+                                        .foregroundStyle(colors.ink)
+                                    Text(item.jenisKontainer)
+                                        .font(.system(size: 10, weight: .heavy))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(colors.accentContainer)
+                                        .foregroundStyle(colors.onAccentContainer)
+                                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                                }
+                                Text(SiapCrypto.formatDisplayDate(item.tglPib))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(colors.inkMuted)
+                            }
+                            Spacer(minLength: 4)
+                            SiapStatusChip(text: item.status, colors: colors)
+                        }
+
+                        Text(item.importir)
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(colors.ink)
+                            .lineLimit(2)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                if !item.tps.isEmpty && item.tps != "-" {
+                                    SiapMetaTag(icon: "building.2.fill", text: "TPS \(item.tps)", bg: colors.surfaceContainer, fg: colors.ink)
+                                }
+                                if !item.jumlahKontainer.isEmpty && item.jumlahKontainer != "-" {
+                                    SiapMetaTag(icon: "shippingbox", text: item.jumlahKontainer, bg: colors.surfaceContainer, fg: colors.secondary)
+                                }
+                                if !item.waktuIp.isEmpty && item.waktuIp != "-" {
+                                    SiapMetaTag(icon: "clock.fill", text: item.waktuIp, bg: colors.surfaceContainer, fg: colors.inkMuted)
+                                }
+                            }
+                        }
+
+                        // Inline Report Status Chips
+                        if hasKendala || hasTemuan || barconDone {
+                            HStack(spacing: 5) {
+                                if hasKendala && hasTemuan {
+                                    Button { app.openKendalaTemuanForm(for: pibDoc) } label: {
+                                        V2StatusChip(text: "✓ K&T", tone: .proses, colors: colors)
+                                    }.buttonStyle(.plain)
+                                } else if hasTemuan {
+                                    Button { app.openKendalaTemuanForm(for: pibDoc) } label: {
+                                        V2StatusChip(text: "✓ TEMUAN", tone: .proses, colors: colors)
+                                    }.buttonStyle(.plain)
+                                } else if hasKendala {
+                                    Button { app.openKendalaTemuanForm(for: pibDoc) } label: {
+                                        V2StatusChip(text: "✓ KENDALA", tone: .pending, colors: colors)
+                                    }.buttonStyle(.plain)
+                                }
+                                if barconDone {
+                                    Button { app.openBarconForm(for: pibDoc) } label: {
+                                        V2StatusChip(text: "✓ BARCON", tone: .proses, colors: colors)
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                Rectangle().fill(colors.border).frame(height: 1)
+
+                // V2 Bottom Action Bar: [⋮/✕] | [Search Browse] | [Rincian] | [BAP / Buat BAP / BAP Terkunci]
+                HStack(spacing: 0) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) { drawerOpen.toggle() }
+                    } label: {
+                        Image(systemName: drawerOpen ? "xmark" : "ellipsis")
+                            .rotationEffect(.degrees(drawerOpen ? 0 : 90))
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(drawerOpen ? colors.secondary : colors.inkMuted)
+                            .frame(width: 40, height: 38)
+                    }
+                    .buttonStyle(.plain)
+
+                    Rectangle().fill(colors.border).frame(width: 1, height: 38)
+
+                    Button {
+                        app.searchPibInBrowse(query: item.noPib, fromTps: false, origin: .daftarIp)
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(colors.secondary)
+                            .frame(width: 40, height: 38)
+                    }
+                    .buttonStyle(.plain)
+
+                    Rectangle().fill(colors.border).frame(width: 1, height: 38)
+
                     Button {
                         if let existing = app.pibs.first(where: { $0.noPib.filter(\.isNumber) == item.noPib.filter(\.isNumber) }) {
                             app.openPib(existing)
@@ -4883,178 +6224,76 @@ struct AssignedIpCardView: View {
                             app.openPib(pibDoc)
                         }
                     } label: {
-                        VStack(alignment: .leading, spacing: 7) {
-                            HStack(alignment: .top, spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text("PIB \(item.noPib)")
-                                            .font(.system(size: 16, weight: .heavy, design: .rounded))
-                                            .foregroundStyle(colors.textPrimary)
-
-                                        Text(item.jenisKontainer)
-                                            .font(.system(size: 10, weight: .heavy))
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(colors.primaryContainer)
-                                            .foregroundStyle(colors.onPrimaryContainer)
-                                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                    }
-                                    Text(SiapCrypto.formatDisplayDate(item.tglPib))
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .foregroundStyle(colors.textHint)
-                                }
-                                Spacer(minLength: 4)
-                                SiapStatusChip(text: item.status, colors: colors)
-                            }
-
-                            Text(item.importir)
-                                .font(.system(size: 13.5, weight: .bold))
-                                .foregroundStyle(colors.textPrimary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    if !item.tps.isEmpty && item.tps != "-" {
-                                        SiapMetaTag(icon: "building.2.fill", text: "TPS \(item.tps)", bg: colors.surfaceElevated, fg: colors.textSecondary)
-                                    }
-                                    if !item.jumlahKontainer.isEmpty && item.jumlahKontainer != "-" {
-                                        SiapMetaTag(icon: "shippingbox", text: item.jumlahKontainer, bg: colors.surfaceElevated, fg: colors.secondary)
-                                    }
-                                    if !item.waktuIp.isEmpty && item.waktuIp != "-" {
-                                        SiapMetaTag(icon: "clock.fill", text: item.waktuIp, bg: colors.surfaceElevated, fg: colors.textHint)
-                                    }
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Rincian")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(colors.ink)
+                            .frame(maxWidth: .infinity, minHeight: 38)
                     }
                     .buttonStyle(.plain)
 
-                    Divider().overlay(colors.divider)
+                    Rectangle().fill(colors.border).frame(width: 1, height: 38)
 
-                    // Action Buttons Row (Exact Android AssignedIpCard: Aju Barcon | Lihat/Isi BAP | Kendala)
-                    HStack(spacing: 7) {
+                    if item.isSudahBap {
                         Button {
-                            app.openBarconForm(for: pibDoc)
+                            if let u = URL(string: item.linkCetakBap), !item.linkCetakBap.isEmpty {
+                                app.activeDokap = DokapTarget(title: "BAP • PIB \(item.noPib)", url: u)
+                            } else {
+                                Task { await app.openBapForPib(pibDoc) }
+                            }
                         } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: barconDone ? "checkmark.circle.fill" : "shippingbox.fill")
-                                    .font(.system(size: 11.5, weight: .bold))
-                                Text(barconDone ? "Barcon Diajukan" : "Aju Barcon")
-                                    .font(.system(size: 11.5, weight: .bold))
-                                    .lineLimit(1)
+                                Image(systemName: "doc.richtext.fill").font(.system(size: 11.5, weight: .bold))
+                                Text("BAP").font(.system(size: 12, weight: .bold))
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .padding(.horizontal, 8)
-                            .background(barconDone ? colors.success.opacity(0.18) : colors.primaryAction)
-                            .foregroundStyle(barconDone ? colors.success : colors.onPrimaryAction)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .stroke(barconDone ? colors.success.opacity(0.55) : Color.clear, lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .foregroundStyle(colors.statusProsesFg)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(colors.statusProsesBg.opacity(0.65))
                         }
                         .buttonStyle(.plain)
-
-                        if item.isSudahBap {
-                            Button {
-                                if let u = URL(string: item.linkCetakBap), !item.linkCetakBap.isEmpty {
-                                    app.activeDokap = DokapTarget(title: "BAP • PIB \(item.noPib)", url: u)
-                                } else {
-                                    Task { await app.openBapForPib(pibDoc) }
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "doc.richtext.fill")
-                                        .font(.system(size: 11.5, weight: .bold))
-                                    Text("BAP")
-                                        .font(.system(size: 11.5, weight: .bold))
-                                }
-                                .padding(.vertical, 8)
-                                .padding(.horizontal, 11)
-                                .background(colors.primaryContainer)
-                                .foregroundStyle(colors.onPrimaryContainer)
-                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                        } else if item.canCreateBap {
-                            Button {
-                                app.openBapBuilder(item: item)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "square.and.pencil")
-                                        .font(.system(size: 11.5, weight: .bold))
-                                    Text("Buat BAP")
-                                        .font(.system(size: 11.5, weight: .bold))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.85)
-                                }
-                                .padding(.vertical, 8)
-                                .padding(.horizontal, 10)
-                                .background(colors.secondary)
-                                .foregroundStyle(colors.onSecondary)
-                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                        } else {
-                            Button {
-                                app.showToast("Selesaikan pemeriksaan fisik terlebih dahulu untuk membuat BAP")
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "lock.fill")
-                                        .font(.system(size: 11, weight: .bold))
-                                    Text("BAP Terkunci")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
-                                }
-                                .padding(.vertical, 8)
-                                .padding(.horizontal, 9)
-                                .background(colors.backdrop)
-                                .foregroundStyle(colors.textSecondary)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .stroke(colors.cardBorder, lineWidth: 1)
-                                )
-                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                        }
-
+                    } else if item.canCreateBap {
                         Button {
-                            app.openKendalaTemuanForm(for: pibDoc)
+                            app.openBapBuilder(item: item)
                         } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "exclamationmark.bubble.fill")
-                                    .font(.system(size: 11, weight: .bold))
-                                Text("Kendala")
-                                    .font(.system(size: 11, weight: .bold))
+                            HStack(spacing: 4) {
+                                Image(systemName: "square.and.pencil").font(.system(size: 11.5, weight: .bold))
+                                Text("Buat BAP").font(.system(size: 12, weight: .bold))
                             }
-                            .padding(.vertical, 8)
-                            .padding(.horizontal, 9)
-                            .background(colors.surfaceElevated)
-                            .foregroundStyle(colors.textSecondary)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .stroke(colors.cardBorder, lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .foregroundStyle(colors.onSecondary)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(colors.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button {
+                            app.showToast("Selesaikan pemeriksaan fisik terlebih dahulu untuk membuat BAP")
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "lock.fill").font(.system(size: 11, weight: .bold))
+                                Text("BAP Terkunci").font(.system(size: 11, weight: .bold)).lineLimit(1)
+                            }
+                            .foregroundStyle(colors.inkMuted)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(colors.surfaceContainer.opacity(0.6))
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(12)
             }
+            .background(colors.surface)
+            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(colors.border, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
-        .background(colors.surface)
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(colors.cardBorder, lineWidth: 1)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { val in
+                    guard abs(val.translation.width) > abs(val.translation.height) * 1.3 else { return }
+                    if val.translation.width > 48 {
+                        withAnimation(.easeInOut(duration: 0.18)) { drawerOpen = true }
+                    } else if val.translation.width < -48 {
+                        withAnimation(.easeInOut(duration: 0.18)) { drawerOpen = false }
+                    }
+                }
         )
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(color: Color.black.opacity(colors.isDark ? 0.22 : 0.05), radius: 5, y: 2)
     }
 }
 
@@ -5064,192 +6303,265 @@ struct BrowseTabView: View {
     @EnvironmentObject var app: AppState
     let colors: SiapColors
 
-    @State private var mode = 0
     @State private var query = ""
     @State private var isLoading = false
     @State private var errorMsg: String?
-    @State private var pibResults: [PibDocument] = []
     @State private var pendokResults: [PendokBrowseItem] = []
-    @State private var expandedActionId: String?
+
+    // V2 Modal Bottom Sheets (Rincian Browse, Riwayat 3-Col Timeline, Lampiran 1-Line)
+    @State private var detailTarget: PendokBrowseItem?
+    @State private var historyTarget: PendokBrowseItem?
+    @State private var historyEntries: [PendokHistoryEntry] = []
+    @State private var isLoadingHistory = false
+    @State private var attachmentTarget: PendokBrowseItem?
     @State private var attachmentsByKode: [String: [PendokDocumentAttachment]] = [:]
-    @State private var loadingKode: String?
+    @State private var isLoadingAttachments = false
+    @State private var searchDebounceTask: Task<Void, Never>?
+
+    private var quickPibChips: [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for p in app.pibs {
+            let num = SiapV2BerandaFilter.cleanServerField(p.noPib, default: "")
+            if !num.isEmpty && seen.insert(num).inserted {
+                out.append(num)
+                if out.count >= 8 { break }
+            }
+        }
+        return out
+    }
+
+    private var originLabel: String {
+        switch app.browseOriginTab {
+        case .daftarIp: return "Daftar IP"
+        case .graha: return "Graha"
+        case .npct: return "NPCT"
+        case .tpsl: return "TPSL"
+        default: return "Sebelumnya"
+        }
+    }
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
-                // Return-to-TPS Banner when launched from Monitoring TPS
-                if app.browseReturnToTps {
-                    HStack(spacing: 8) {
-                        Button {
-                            app.browseReturnToTps = false
-                            app.activeTab = .tps
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "chevron.left")
-                                Text("Kembali ke Monitoring TPS")
-                            }
-                            .font(.system(size: 12.5, weight: .bold))
-                            .foregroundStyle(colors.onPrimaryContainer)
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                        Button {
-                            app.browseReturnToTps = false
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(colors.textHint)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(colors.primaryContainer)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .padding(.horizontal, 12)
-                    .padding(.top, 10)
-                }
-
-                // Segmented Pill Switcher
-                HStack(spacing: 6) {
-                    BrowseSegmentPill(title: "Pendok MK (Lampiran)", active: mode == 0, colors: colors) {
-                        mode = 0
-                        if pendokResults.isEmpty || !query.isEmpty { Task { await search() } }
-                    }
-                    BrowseSegmentPill(title: "Browse PIB", active: mode == 1, colors: colors) {
-                        mode = 1
-                        if !query.isEmpty { Task { await search() } }
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, app.browseReturnToTps ? 2 : 10)
-
-                // Search Row
-                HStack(spacing: 8) {
+            VStack(spacing: 9) {
+                // V2 Top Dark Command Bar (Moved from bottom to TOP in v2.0.0!)
+                VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(colors.textHint)
-                        TextField(mode == 0 ? "Cari No PIB / Importir / Aju..." : "Masukkan No. PIB...", text: $query)
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(colors.textPrimary)
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(colors.searchFieldPlaceholder)
+                            TextField(
+                                "",
+                                text: $query,
+                                prompt: Text("Cari No. PIB, Tiket, Importir...").foregroundColor(colors.searchFieldPlaceholder)
+                            )
+                            .font(.system(size: 13))
+                            .foregroundStyle(colors.searchFieldText)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .onSubmit { Task { await search() } }
-                        if !query.isEmpty {
-                            Button { query = "" } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundStyle(colors.textHint)
+                            .onChange(of: query) { newVal in
+                                searchDebounceTask?.cancel()
+                                let trimmed = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard trimmed.count >= 3 else { return }
+                                searchDebounceTask = Task {
+                                    try? await Task.sleep(nanoseconds: 450_000_000)
+                                    guard !Task.isCancelled else { return }
+                                    await search()
+                                }
                             }
-                            .buttonStyle(.plain)
+                            if !query.isEmpty && !isLoading {
+                                Button {
+                                    query = ""
+                                    pendokResults = []
+                                    errorMsg = nil
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(colors.searchFieldPlaceholder)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                    }
-                    .padding(11)
-                    .background(colors.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .padding(.horizontal, 10)
+                        .frame(height: 38)
+                        .background(colors.searchFieldBg)
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(colors.searchFieldBorder, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                    Button {
-                        Task { await search() }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "magnifyingglass")
-                            Text("Cari")
+                        Button {
+                            Task { await search() }
+                        } label: {
+                            Group {
+                                if isLoading {
+                                    ProgressView().tint(colors.headerOnBrandAccent).scaleEffect(0.75)
+                                } else {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundStyle(query.trimmingCharacters(in: .whitespaces).count >= 3 ? .white : colors.searchActionDisabledFg)
+                                }
+                            }
+                            .frame(width: 38, height: 38)
+                            .background(colors.searchActionBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
-                        .font(.system(size: 13, weight: .bold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                        .background(colors.primaryAction)
-                        .foregroundStyle(colors.onPrimaryAction)
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .buttonStyle(.plain)
+                        .disabled(isLoading || query.trimmingCharacters(in: .whitespaces).count < 3)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(isLoading)
+
+                    // Contextual Strip inside Command Bar
+                    if app.browseReturnToTps || !pendokResults.isEmpty {
+                        HStack(spacing: 8) {
+                            if app.browseReturnToTps {
+                                Button {
+                                    let dest = app.browseOriginTab ?? .graha
+                                    app.browseReturnToTps = false
+                                    app.browseOriginTab = nil
+                                    app.selectRootTab(dest)
+                                } label: {
+                                    Text("‹ Kembali ke \(originLabel)")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundStyle(colors.headerOnBrandAccent)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Color.white.opacity(0.12))
+                                        .clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            Spacer()
+                            if !pendokResults.isEmpty {
+                                Text("\(pendokResults.count) dokumen")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(colors.headerOnBrandMuted)
+                            }
+                        }
+                    }
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(colors.commandBarBg)
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.isDark ? colors.commandBarBorder : Color.clear, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .padding(.horizontal, 12)
+                .padding(.top, 8)
+
+                // Quick PIB Chips Row (NEW in v2 — up to 8 active Beranda PIBs)
+                if !quickPibChips.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(quickPibChips, id: \.self) { num in
+                                let active = query.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(num) == .orderedSame
+                                Button {
+                                    query = num
+                                    Task { await search() }
+                                } label: {
+                                    Text("PIB \(num)")
+                                        .font(.system(size: 11.5, weight: active ? .bold : .medium))
+                                        .padding(.horizontal, 10)
+                                        .frame(minHeight: 28)
+                                        .background(active ? colors.accentContainer : Color.clear)
+                                        .foregroundStyle(active ? colors.onAccentContainer : colors.inkMuted)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .stroke(active ? colors.secondary : colors.border, lineWidth: 1)
+                                        )
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                    }
+                }
 
                 if let errorMsg {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                        Text(errorMsg).font(.system(size: 12.5))
+                    VStack(spacing: 8) {
+                        Text(errorMsg)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(colors.danger)
+                            .multilineTextAlignment(.center)
+                        SiapOutlinedButton("Coba Lagi", icon: "arrow.clockwise", color: colors.secondary) {
+                            Task { await search() }
+                        }
+                        .frame(maxWidth: 160)
                     }
-                    .foregroundStyle(colors.danger)
-                    .padding(11)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(colors.danger.opacity(0.14))
-                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .padding(14)
+                    .frame(maxWidth: .infinity)
+                    .background(colors.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(colors.border, lineWidth: 1))
                     .padding(.horizontal, 12)
                 }
 
                 if isLoading {
-                    ProgressView(mode == 0 ? "Memuat Pendok MK SIAP 3.0..." : "Mencari PIB...")
-                        .tint(colors.primaryAction)
-                        .padding(.top, 30)
-                } else if mode == 0 {
-                    if pendokResults.isEmpty {
-                        VStack(spacing: 10) {
-                            Image(systemName: "doc.text.magnifyingglass")
-                                .font(.system(size: 36))
-                                .foregroundStyle(colors.textHint)
-                            Text("Belum ada data Pendok MK ditampilkan.")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(colors.textPrimary)
-                            SiapOutlinedButton("Muat Data Pendok MK", icon: "arrow.clockwise", color: colors.primaryAction) {
-                                Task { await search() }
-                            }
-                            .frame(maxWidth: 220)
+                    ProgressView("Memuat Pendok MK SIAP 3.0...")
+                        .tint(colors.secondary)
+                        .padding(.top, 36)
+                } else if query.trimmingCharacters(in: .whitespaces).count < 3 && pendokResults.isEmpty {
+                    // V2 Empty Guide State (Matches Android PendokBrowseScreenKt)
+                    VStack(spacing: 12) {
+                        Image(systemName: "doc.text.magnifyingglass")
+                            .font(.system(size: 26, weight: .bold))
+                            .foregroundStyle(colors.secondary)
+                            .frame(width: 52, height: 52)
+                            .background(colors.accentContainer)
+                            .clipShape(Circle())
+
+                        Text("Browse Dokumen Pendok MK")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(colors.ink)
+
+                        Text(query.trimmingCharacters(in: .whitespaces).isEmpty
+                             ? "Ketik di kolom pencarian atas atau pilih chip PIB cepat untuk melihat status & dokumen real-time dari SIAP 3.0"
+                             : "Ketik minimal 3 karakter untuk memulai pencarian real-time")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(colors.inkMuted)
+                            .multilineTextAlignment(.center)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Format yang Didukung")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(colors.ink)
+                            Text("• No. PIB: 6 digit angka (contoh: 012345)\n• Nama Importir: nama lengkap atau potongan nama perusahaan")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(colors.inkMuted)
+                            Divider().background(colors.border)
+                            Text("Integrasi Pencarian Monitoring TPS")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(colors.ink)
+                            Text("Pada menu TPS (Graha, NPCT, TPSL) atau Daftar IP, ketuk ikon cari untuk membuka status dokumen secara otomatis di sini.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(colors.inkMuted)
                         }
-                        .padding(24)
-                        .frame(maxWidth: .infinity)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .background(colors.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .padding(.horizontal, 12)
-                    } else {
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(colors.border, lineWidth: 1))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 18)
+                } else if pendokResults.isEmpty {
+                    Text("Tidak ditemukan dokumen dengan kata kunci \"\(query)\"")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(colors.inkMuted)
+                        .padding(.top, 36)
+                } else {
+                    LazyVStack(spacing: 8) {
                         ForEach(pendokResults) { item in
-                            let isExpanded = expandedActionId == item.actionId
-                            let atts = attachmentsByKode[item.actionId]
                             PendokBrowseCardView(
                                 item: item,
+                                matchedPib: matchedLocalPib(for: item),
                                 colors: colors,
-                                isExpanded: isExpanded,
-                                isLoadingAttachments: loadingKode == item.actionId,
-                                attachments: atts,
-                                onToggleAttachments: {
-                                    if isExpanded {
-                                        expandedActionId = nil
-                                    } else {
-                                        expandedActionId = item.actionId
-                                        if atts == nil {
-                                            Task { await loadAttachments(for: item) }
-                                        }
-                                    }
-                                },
-                                onOpenAttachment: { att in
-                                    if let u = URL(string: att.fileUrl) {
-                                        app.activeDokap = DokapTarget(title: "\(att.namaDokumen) • PIB \(item.noPib)", url: u)
-                                    }
-                                }
+                                onTapCard: { detailTarget = item },
+                                onTapHistory: { openHistory(for: item) },
+                                onTapDocs: { openAttachments(for: item) }
                             )
-                            .padding(.horizontal, 12)
                         }
                     }
-                } else {
-                    if pibResults.isEmpty {
-                        Text("Masukkan nomor PIB lalu tekan Cari.")
-                            .font(.system(size: 13))
-                            .foregroundStyle(colors.textHint)
-                            .padding(.top, 30)
-                    } else {
-                        ForEach(pibResults) { doc in
-                            PibGridCardView(
-                                doc: doc,
-                                colors: colors,
-                                isCompact: app.isCompact,
-                                onTap: { app.openPib(doc) },
-                                onWhatsAppPfpd: { app.openWhatsApp(phone: doc.noHpPfpd, message: "Konfirmasi PIB \(doc.noPib)") },
-                                onWhatsAppPj: { app.openWhatsApp(phone: doc.hpPj, message: "Konfirmasi PIB \(doc.noPib)") },
-                                onBatal: {}
-                            )
-                            .padding(.horizontal, 12)
-                        }
-                    }
+                    .padding(.horizontal, 12)
                 }
             }
             .padding(.bottom, 18)
@@ -5259,11 +6571,8 @@ struct BrowseTabView: View {
                 let autoExpand = app.pendingBrowseAutoExpand
                 app.pendingBrowseQuery = nil
                 app.pendingBrowseAutoExpand = false
-                mode = 0
                 query = pending
-                await search(autoExpandFirst: autoExpand)
-            } else if mode == 0 && pendokResults.isEmpty && app.session != nil {
-                await search()
+                await search(autoOpenFirstAttachments: autoExpand)
             }
         }
         .onChange(of: app.pendingBrowseQuery) { newVal in
@@ -5271,204 +6580,602 @@ struct BrowseTabView: View {
             let autoExpand = app.pendingBrowseAutoExpand
             app.pendingBrowseQuery = nil
             app.pendingBrowseAutoExpand = false
-            mode = 0
             query = pending
-            Task { await search(autoExpandFirst: autoExpand) }
+            Task { await search(autoOpenFirstAttachments: autoExpand) }
+        }
+        .sheet(item: $detailTarget) { item in
+            PendokDetailBottomSheet(
+                item: item,
+                matchedPib: matchedLocalPib(for: item),
+                colors: colors,
+                onOpenHistory: {
+                    detailTarget = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { openHistory(for: item) }
+                },
+                onOpenDocs: {
+                    detailTarget = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { openAttachments(for: item) }
+                }
+            )
+            .environmentObject(app)
+            .preferredColorScheme(app.themeMode.preferredColorScheme)
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $historyTarget) { item in
+            PendokHistoryBottomSheet(
+                item: item,
+                entries: historyEntries,
+                isLoading: isLoadingHistory,
+                colors: colors
+            )
+            .preferredColorScheme(app.themeMode.preferredColorScheme)
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $attachmentTarget) { item in
+            PendokAttachmentsBottomSheet(
+                item: item,
+                attachments: attachmentsByKode[item.actionId] ?? [],
+                isLoading: isLoadingAttachments,
+                colors: colors
+            ) { att in
+                attachmentTarget = nil
+                if let u = URL(string: att.fileUrl) {
+                    app.activeDokap = DokapTarget(title: "\(att.namaDokumen) • PIB \(item.noPib)", url: u)
+                }
+            }
+            .preferredColorScheme(app.themeMode.preferredColorScheme)
+            .presentationDetents([.medium, .large])
         }
     }
 
-    private func search(autoExpandFirst: Bool = false) async {
+    private func matchedLocalPib(for item: PendokBrowseItem) -> PibDocument? {
+        let key = SiapV2BerandaFilter.normalizeBerandaPibKey(item.noPib)
+        guard !key.isEmpty else { return nil }
+        return app.pibs.first { SiapV2BerandaFilter.normalizeBerandaPibKey($0.noPib) == key }
+    }
+
+    private func search(autoOpenFirstAttachments: Bool = false) async {
         guard let sess = app.session else { return }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.count >= 3 else { return }
         isLoading = true
         errorMsg = nil
         defer { isLoading = false }
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            if mode == 0 {
-                let results = try await SiapApiClient.shared.browsePendok(
-                    username: sess.username,
-                    password: sess.password,
-                    fallbackEmail: sess.usernameEmail,
-                    query: q,
-                    start: 0,
-                    length: 30
-                )
-                pendokResults = results
-                if autoExpandFirst, let first = results.first {
-                    expandedActionId = first.actionId
-                    await loadAttachments(for: first)
-                }
-            } else {
-                pibResults = try await SiapApiClient.shared.browsePibData(nip: sess.nip, noPib: q)
+            let results = try await SiapApiClient.shared.browsePendok(
+                username: sess.username,
+                password: sess.password,
+                fallbackEmail: sess.usernameEmail,
+                query: q,
+                start: 0,
+                length: 15
+            )
+            pendokResults = results
+            if autoOpenFirstAttachments, let first = results.first {
+                detailTarget = first
             }
         } catch {
             errorMsg = error.localizedDescription
-            app.showToast("Gagal memuat: \(error.localizedDescription)")
         }
     }
 
-    private func loadAttachments(for item: PendokBrowseItem) async {
-        guard let sess = app.session else { return }
-        loadingKode = item.actionId
-        defer { if loadingKode == item.actionId { loadingKode = nil } }
-        do {
-            let list = try await SiapApiClient.shared.fetchPendokAttachments(
+    private func openHistory(for item: PendokBrowseItem) {
+        historyTarget = item
+        historyEntries = []
+        isLoadingHistory = true
+        Task {
+            defer { isLoadingHistory = false }
+            guard let sess = app.session else { return }
+            if let list = try? await SiapApiClient.shared.fetchPendokHistory(
                 username: sess.username,
                 password: sess.password,
                 fallbackEmail: sess.usernameEmail,
                 kodePelayanan: item.actionId
-            )
-            attachmentsByKode[item.actionId] = list
-            if list.isEmpty {
-                app.showToast("Belum ada lampiran PDF di SIAP 3.0 untuk PIB \(item.noPib)")
+            ) {
+                historyEntries = list
             }
-        } catch {
-            app.showToast("Gagal ambil lampiran: \(error.localizedDescription)")
+        }
+    }
+
+    private func openAttachments(for item: PendokBrowseItem) {
+        attachmentTarget = item
+        if attachmentsByKode[item.actionId] != nil { return }
+        isLoadingAttachments = true
+        Task {
+            defer { isLoadingAttachments = false }
+            guard let sess = app.session else { return }
+            if let list = try? await SiapApiClient.shared.fetchPendokAttachments(
+                username: sess.username,
+                password: sess.password,
+                fallbackEmail: sess.usernameEmail,
+                kodePelayanan: item.actionId
+            ) {
+                attachmentsByKode[item.actionId] = list
+            }
         }
     }
 }
 
+/// V2 Compact Swiss Browse Result Card (Tap row -> Rincian Sheet; trailing Riwayat & DOK icons)
 struct PendokBrowseCardView: View {
+    @EnvironmentObject var app: AppState
     let item: PendokBrowseItem
+    let matchedPib: PibDocument?
     let colors: SiapColors
-    let isExpanded: Bool
-    let isLoadingAttachments: Bool
-    let attachments: [PendokDocumentAttachment]?
-    let onToggleAttachments: () -> Void
-    let onOpenAttachment: (PendokDocumentAttachment) -> Void
+    let onTapCard: () -> Void
+    let onTapHistory: () -> Void
+    let onTapDocs: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text("PIB \(item.noPib)")
-                            .font(.system(size: 15.5, weight: .heavy, design: .rounded))
-                            .foregroundStyle(colors.textPrimary)
-                        if !item.jalur.isEmpty && item.jalur != "-" {
-                            Text(item.jalur)
-                                .font(.system(size: 10.5, weight: .bold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(colors.primaryContainer)
-                                .foregroundStyle(colors.onPrimaryContainer)
-                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        }
-                    }
-                    if !item.tglPib.isEmpty {
-                        Text(item.tglPib)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(colors.textHint)
+        let jalur = colors.jalurBadgeStyle(for: item.jalur)
+        let st = colors.statusBadgeStyle(for: item.isDitolak ? "DITOLAK" : item.status)
+
+        VStack(alignment: .leading, spacing: 7) {
+            // Top Header: Jalur + PIB + Date | Status
+            HStack(spacing: 6) {
+                if !item.jalur.isEmpty && item.jalur != "-" {
+                    Text(item.jalur.uppercased())
+                        .font(.system(size: 10, weight: .heavy))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(jalur.bg)
+                        .foregroundStyle(jalur.fg)
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(jalur.border, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                }
+                Text(item.noPib)
+                    .font(.system(size: 15, weight: .heavy, design: .rounded))
+                    .foregroundStyle(colors.ink)
+                if !item.tglPib.isEmpty {
+                    Text(SiapCrypto.formatDisplayDate(item.tglPib))
+                        .font(.system(size: 11))
+                        .foregroundStyle(colors.inkMuted)
+                }
+                Spacer(minLength: 4)
+                Text((item.isDitolak ? "DITOLAK" : item.status).uppercased())
+                    .font(.system(size: 10, weight: .heavy))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(st.bg)
+                    .foregroundStyle(st.fg)
+                    .clipShape(Capsule())
+            }
+
+            Text(item.namaImportir.isEmpty ? "-" : item.namaImportir)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(colors.ink)
+                .lineLimit(2)
+
+            if item.isDitolak && !item.alasanPenolakan.isEmpty {
+                HStack(spacing: 4) {
+                    Text("ALASAN")
+                        .font(.system(size: 9.5, weight: .heavy))
+                    Text(item.alasanPenolakan)
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(2)
+                }
+                .foregroundStyle(colors.statusSiapFg)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(colors.statusSiapBg)
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+            }
+
+            // Footer: PJ + WA dot | Riwayat + DOK icon buttons
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Text("PJ")
+                        .font(.system(size: 9.5, weight: .heavy))
+                        .foregroundStyle(colors.inkMuted)
+                    Text(matchedPib?.cleanedNamaPj ?? (item.pfpd.isEmpty ? "-" : item.pfpd))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(colors.inkMuted)
+                        .lineLimit(1)
+                    if let p = matchedPib, p.hasPhonePj {
+                        Image(systemName: "message.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 22, height: 22)
+                            .background(colors.whatsappSolid)
+                            .clipShape(Circle())
+                            .onTapGesture {
+                                app.openWhatsAppForPib(p, role: .pic)
+                            }
+                            .onLongPressGesture {
+                                app.copyPhoneNumber(p.hpPj, roleLabel: "PJ")
+                            }
                     }
                 }
                 Spacer()
-                SiapStatusChip(text: item.status, colors: colors)
+                Button(action: onTapHistory) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(colors.ink)
+                        .frame(width: 34, height: 32)
+                        .background(colors.surfaceContainer)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Button(action: onTapDocs) {
+                    Image(systemName: "doc.text.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(colors.onAccentContainer)
+                        .frame(width: 34, height: 32)
+                        .background(colors.accentContainer)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(12)
+        .background(colors.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(item.isDitolak ? colors.dangerSolid : colors.border, lineWidth: item.isDitolak ? 1.2 : 1)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTapCard)
+    }
+}
+
+/// Exact Port of Android v2 PendokDetailBottomSheet (Copy Nomor Tiket, Salin No. PIB, PJ WhatsApp, Riwayat & Dokumen)
+struct PendokDetailBottomSheet: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    let item: PendokBrowseItem
+    let matchedPib: PibDocument?
+    let colors: SiapColors
+    let onOpenHistory: () -> Void
+    let onOpenDocs: () -> Void
+
+    private var resolvedTicket: String {
+        for cand in [matchedPib?.kodeTiket ?? "", item.noAju, item.rowId, item.actionId] {
+            let c = SiapV2BerandaFilter.cleanServerField(cand, default: "")
+            if !c.isEmpty && c != item.noPib { return c }
+        }
+        return ""
+    }
+
+    var body: some View {
+        let jalur = colors.jalurBadgeStyle(for: item.jalur)
+        let st = colors.statusBadgeStyle(for: item.isDitolak ? "DITOLAK" : item.status)
+
+        VStack(alignment: .leading, spacing: 12) {
+            Capsule()
+                .fill(colors.border)
+                .frame(width: 36, height: 4)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 8)
+
+            // 1. Header FlowRow
+            TpsFlowLayout(horizontalSpacing: 6, verticalSpacing: 4) {
+                Text("PIB \(item.noPib)")
+                    .font(.system(size: 18, weight: .heavy, design: .rounded))
+                    .foregroundStyle(colors.ink)
+                if !item.jalur.isEmpty && item.jalur != "-" {
+                    Text(item.jalur.uppercased())
+                        .font(.system(size: 10.5, weight: .bold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(jalur.bg)
+                        .foregroundStyle(jalur.fg)
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(jalur.border, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                Text((item.isDitolak ? "DITOLAK" : item.status).uppercased())
+                    .font(.system(size: 10.5, weight: .bold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(st.bg)
+                    .foregroundStyle(st.fg)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
             }
 
-            if !item.namaImportir.isEmpty {
-                Text(item.namaImportir)
-                    .font(.system(size: 13.5, weight: .bold))
-                    .foregroundStyle(colors.textPrimary)
-                    .lineLimit(2)
+            // 2. Copyable Nomor Tiket Card
+            if !resolvedTicket.isEmpty {
+                V2CopyableMetadataRow(label: "Nomor Tiket", value: resolvedTicket, colors: colors) {
+                    UIPasteboard.general.string = resolvedTicket
+                    app.showToast("Nomor Tiket disalin: \(resolvedTicket)")
+                }
             }
 
-            HStack(spacing: 8) {
+            // 3. Metadata Card
+            VStack(alignment: .leading, spacing: 7) {
+                Text(item.namaImportir.isEmpty ? "-" : item.namaImportir)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(colors.ink)
+                    .textSelection(.enabled)
+
+                HStack {
+                    Text("Tanggal PIB: \(item.tglPib.isEmpty ? "-" : SiapCrypto.formatDisplayDate(item.tglPib))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(colors.inkMuted)
+                    Spacer()
+                    Button {
+                        UIPasteboard.general.string = item.noPib
+                        app.showToast("No. PIB \(item.noPib) disalin")
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "doc.on.doc").font(.system(size: 11, weight: .bold))
+                            Text("Salin No. PIB").font(.system(size: 11.5, weight: .bold))
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(colors.accentContainer)
+                        .foregroundStyle(colors.onAccentContainer)
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(colors.secondary.opacity(0.45), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 if !item.pfpd.isEmpty && item.pfpd != "-" {
-                    SiapMetaTag(icon: "person.fill", text: item.pfpd, bg: colors.surfaceElevated, fg: colors.textSecondary)
+                    Text("PFPD: \(item.pfpd)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(colors.ink)
+                        .textSelection(.enabled)
                 }
-                if !item.actionId.isEmpty {
-                    SiapMetaTag(icon: "number", text: "Kode \(item.actionId)", bg: colors.surfaceElevated, fg: colors.textHint)
+
+                HStack {
+                    let pjVal: String = {
+                        guard let p = matchedPib else { return "Tidak tersedia" }
+                        let nm = p.cleanedNamaPj
+                        if p.hasPhonePj { return "\(nm) (\(p.hpPj))" }
+                        return nm == "-" ? "Tidak tersedia" : nm
+                    }()
+                    Text("Pengguna Jasa: \(pjVal)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(colors.inkMuted)
+                    Spacer()
+                    if let p = matchedPib, p.hasPhonePj {
+                        Image(systemName: "message.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, height: 26)
+                            .background(colors.whatsappSolid)
+                            .clipShape(Circle())
+                            .onTapGesture {
+                                dismiss()
+                                app.openWhatsAppForPib(p, role: .pic)
+                            }
+                            .onLongPressGesture {
+                                app.copyPhoneNumber(p.hpPj, roleLabel: "PJ")
+                            }
+                    }
                 }
             }
+            .padding(12)
+            .background(colors.surfaceContainer)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(colors.border, lineWidth: 1))
 
             if item.isDitolak && !item.alasanPenolakan.isEmpty {
-                Text(item.alasanPenolakan)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(colors.danger)
-                    .padding(8)
+                Text("Alasan Penolakan: \(item.alasanPenolakan)")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(colors.statusSiapFg)
+                    .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(colors.danger.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(colors.statusSiapBg)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
-            Button(action: onToggleAttachments) {
-                HStack(spacing: 6) {
-                    Image(systemName: "paperclip")
-                    Text(isExpanded ? "Tutup Lampiran Dokumen" : "Lihat Lampiran Dokumen")
-                    Spacer()
-                    if isLoadingAttachments {
-                        ProgressView().tint(colors.onPrimaryAction).scaleEffect(0.8)
-                    } else {
-                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    }
+            Spacer(minLength: 4)
+
+            // 5. Bottom Action Row (Riwayat | Dokumen)
+            HStack(spacing: 10) {
+                SiapFilledButton("Riwayat", icon: "clock.arrow.circlepath", bg: colors.primary, fg: colors.onPrimary, action: onOpenHistory)
+                SiapOutlinedButton("Dokumen", icon: "doc.text.fill", color: colors.primary, bg: colors.surface, action: onOpenDocs)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
+        .background(colors.surface.ignoresSafeArea())
+    }
+}
+
+/// Exact Port of Android v2 PendokHistoryDialog (3-Column Timeline Bottom Sheet)
+struct PendokHistoryBottomSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let item: PendokBrowseItem
+    let entries: [PendokHistoryEntry]
+    let isLoading: Bool
+    let colors: SiapColors
+
+    var body: some View {
+        VStack(spacing: 0) {
+            V2TonalTopBar(
+                title: "Riwayat Dokumen",
+                subtitle: "PIB \(item.noPib) • \(item.namaImportir)",
+                colors: colors,
+                onBack: { dismiss() },
+                backIcon: "xmark"
+            ) {
+                if !isLoading && !entries.isEmpty {
+                    Text("\(entries.count) tahap")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(colors.inkMuted)
                 }
-                .font(.system(size: 12.5, weight: .bold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(isExpanded ? colors.primaryContainer : colors.primaryAction)
-                .foregroundStyle(isExpanded ? colors.onPrimaryContainer : colors.onPrimaryAction)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            .buttonStyle(.plain)
 
-            if isExpanded {
-                if isLoadingAttachments {
-                    HStack(spacing: 8) {
-                        ProgressView().tint(colors.primaryAction)
-                        Text("Mengambil daftar lampiran dokumen...")
-                            .font(.system(size: 12))
-                            .foregroundStyle(colors.textSecondary)
-                    }
-                    .padding(.vertical, 6)
-                } else if let list = attachments, !list.isEmpty {
-                    VStack(spacing: 6) {
-                        ForEach(list) { att in
-                            Button {
-                                onOpenAttachment(att)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "doc.richtext.fill")
-                                        .foregroundStyle(colors.secondary)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(att.namaDokumen)
-                                            .font(.system(size: 12.5, weight: .bold))
-                                            .foregroundStyle(colors.textPrimary)
-                                            .lineLimit(2)
-                                        if !att.tglUpload.isEmpty {
-                                            Text(att.tglUpload)
-                                                .font(.system(size: 10.5))
-                                                .foregroundStyle(colors.textHint)
+            if isLoading {
+                Spacer()
+                ProgressView("Mengambil riwayat dokumen...")
+                    .tint(colors.secondary)
+                Spacer()
+            } else if entries.isEmpty {
+                Spacer()
+                Text("Belum ada riwayat dokumen yang tercatat.")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(colors.inkMuted)
+                Spacer()
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
+                            let isLast = idx == entries.count - 1
+                            let isRejected = entry.status.uppercased().contains("TOLAK") || entry.status.uppercased().contains("REJECT")
+                            let parts = splitDateTime(entry.waktu)
+
+                            HStack(alignment: .top, spacing: 0) {
+                                // Left 74pt: Date / Time
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(parts.date)
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(colors.ink)
+                                    if !parts.time.isEmpty {
+                                        Text(parts.time)
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(colors.inkMuted)
+                                    }
+                                }
+                                .frame(width: 74, alignment: .trailing)
+
+                                // Middle 28pt: Vertical connector + Node
+                                VStack(spacing: 0) {
+                                    ZStack {
+                                        if isLast {
+                                            Circle()
+                                                .fill(isRejected ? colors.statusSiapBg : colors.accentContainer)
+                                                .frame(width: 18, height: 18)
+                                        }
+                                        Circle()
+                                            .fill(isRejected ? colors.dangerSolid : colors.secondary)
+                                            .frame(width: 10, height: 10)
+                                    }
+                                    .frame(height: 18)
+                                    if !isLast {
+                                        Rectangle()
+                                            .fill(colors.border)
+                                            .frame(width: 1.2)
+                                            .frame(maxHeight: .infinity)
+                                    }
+                                }
+                                .frame(width: 28)
+
+                                // Right: Status, Actor, Keterangan
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(entry.status)
+                                        .font(.system(size: 13.5, weight: .bold))
+                                        .foregroundStyle(isRejected ? colors.statusSiapFg : colors.ink)
+                                    if !entry.petugas.isEmpty && entry.petugas != "-" {
+                                        HStack(spacing: 4) {
+                                            Text("OLEH").font(.system(size: 9.5, weight: .heavy)).foregroundStyle(colors.outline)
+                                            Text(entry.petugas).font(.system(size: 11.5)).foregroundStyle(colors.inkMuted)
                                         }
                                     }
-                                    Spacer()
-                                    Text("Buka PDF")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 5)
-                                        .background(colors.secondary.opacity(0.18))
-                                        .foregroundStyle(colors.secondary)
-                                        .clipShape(Capsule())
+                                    if !entry.keterangan.isEmpty && entry.keterangan != "-" && entry.keterangan != entry.status {
+                                        Text(entry.keterangan)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(isRejected ? colors.statusSiapFg : colors.inkMuted)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 5)
+                                            .background(isRejected ? colors.statusSiapBg : colors.surfaceContainer)
+                                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    }
                                 }
-                                .padding(9)
-                                .background(colors.surfaceElevated)
-                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .padding(.bottom, 16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
-                    .padding(.top, 4)
-                } else {
-                    Text("Tidak ada file lampiran untuk dokumen ini.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(colors.textHint)
-                        .padding(.vertical, 4)
+                    .padding(14)
                 }
             }
         }
-        .padding(13)
-        .background(colors.surface)
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(colors.surface.ignoresSafeArea())
+    }
+
+    private func splitDateTime(_ raw: String) -> (date: String, time: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split(separator: " ").map(String.init)
+        if parts.count >= 2 {
+            let time = parts[1].prefix(5).replacingOccurrences(of: ":", with: ".")
+            return (parts[0], time)
+        }
+        return (trimmed.isEmpty ? "-" : trimmed, "")
+    }
+}
+
+/// Exact Port of Android v2 PendokAttachmentsDialog (Smart 1-Line Compact Titles + LIHAT)
+struct PendokAttachmentsBottomSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let item: PendokBrowseItem
+    let attachments: [PendokDocumentAttachment]
+    let isLoading: Bool
+    let colors: SiapColors
+    let onOpen: (PendokDocumentAttachment) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            V2TonalTopBar(
+                title: "Lampiran Dokumen",
+                subtitle: "PIB \(item.noPib) • \(item.namaImportir)",
+                colors: colors,
+                onBack: { dismiss() },
+                backIcon: "xmark"
+            ) {
+                if !isLoading && !attachments.isEmpty {
+                    Text("\(attachments.count) berkas")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(colors.inkMuted)
+                }
+            }
+
+            if isLoading {
+                Spacer()
+                ProgressView("Mengambil berkas lampiran...")
+                    .tint(colors.secondary)
+                Spacer()
+            } else if attachments.isEmpty {
+                Spacer()
+                Text("Tidak ada berkas dokumen lampiran.")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(colors.inkMuted)
+                Spacer()
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(attachments) { att in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(CompactAttachmentTitleHelper.compactTitle(rawNama: att.namaDokumen, rawJenis: att.jenisDokumen))
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(colors.ink)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.78)
+                                    if !att.tglUpload.isEmpty {
+                                        HStack(spacing: 4) {
+                                            Text("DIUNGGAH").font(.system(size: 9.5, weight: .heavy)).foregroundStyle(colors.outline)
+                                            Text(att.tglUpload).font(.system(size: 11)).foregroundStyle(colors.inkMuted)
+                                        }
+                                    }
+                                }
+                                Spacer()
+                                Button {
+                                    onOpen(att)
+                                } label: {
+                                    Text("LIHAT")
+                                        .font(.system(size: 11.5, weight: .heavy))
+                                        .frame(width: 58, height: 38)
+                                        .background(colors.accentContainer)
+                                        .foregroundStyle(colors.onAccentContainer)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(11)
+                            .background(colors.surfaceContainer)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        }
+                    }
+                    .padding(14)
+                }
+            }
+        }
+        .background(colors.surface.ignoresSafeArea())
     }
 }
 
@@ -5872,60 +7579,78 @@ struct AjuBarconFormSheet: View {
 
     var body: some View {
         let barconDone = app.isBarconSubmitted(for: target.pib)
+        let kendalaDone = app.isKendalaSubmitted(for: target.pib)
+        let temuanDone = app.isTemuanSubmitted(for: target.pib)
         VStack(spacing: 0) {
+            V2TonalTopBar(
+                title: target.title,
+                subtitle: "PIB \(target.pib.noPib)",
+                colors: colors,
+                onBack: { dismiss() },
+                trailing: {
+                    HStack(spacing: 6) {
+                        Button {
+                            reloadTrigger += 1
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundStyle(colors.textPrimary)
+                                .frame(width: 32, height: 32)
+                                .background(colors.surfaceElevated)
+                                .overlay(Circle().stroke(colors.cardBorder, lineWidth: 1))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Muat ulang dan isi otomatis")
+
+                        Button {
+                            UIApplication.shared.open(activeUrl)
+                        } label: {
+                            Image(systemName: "safari.fill")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(colors.primaryAction)
+                                .frame(width: 32, height: 32)
+                                .background(colors.primaryContainer)
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Buka formulir terisi di Safari")
+                    }
+                }
+            )
+
+            // V2 Dark PIB Hero Strip
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(target.title)
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.white)
-                    Text("PIB \(target.pib.noPib) • \(target.pib.importir)")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(SiapColors.hintOnNavy)
+                    HStack(spacing: 6) {
+                        Text("PIB \(target.pib.noPib)")
+                            .font(.system(size: 13, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
+                        if !target.pib.tglPib.isEmpty {
+                            Text("· \(PibDateFormat.displayPibDate(target.pib.tglPib))")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.72))
+                        }
+                    }
+                    Text(target.pib.importir.isEmpty ? "-" : target.pib.importir)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.86))
                         .lineLimit(1)
                 }
-                Spacer()
-
-                Button {
-                    reloadTrigger += 1
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(8)
-                        .background(Color.white.opacity(0.16))
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Muat ulang dan isi otomatis")
-
-                Button {
-                    UIApplication.shared.open(activeUrl)
-                } label: {
-                    Image(systemName: "safari.fill")
-                        .font(.system(size: 14.5, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(8)
-                        .background(Color.white.opacity(0.16))
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Buka formulir terisi di Safari")
-
-                Button {
-                    dismiss()
-                } label: {
-                    Text("Tutup")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.16))
-                        .foregroundStyle(.white)
+                Spacer(minLength: 4)
+                if !target.pib.kodeTps.isEmpty && target.pib.kodeTps != "-" {
+                    Text(target.pib.kodeTps)
+                        .font(.system(size: 10.5, weight: .bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(Color.white.opacity(0.14))
+                        .foregroundStyle(SiapColors.brandAmber)
                         .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
             }
-            .padding(14)
-            .background(colors.headerGradient)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(colors.commandBarBg)
 
             // Live Auto-Prefill Status Bar
             statusBanner
@@ -5973,7 +7698,7 @@ struct AjuBarconFormSheet: View {
                         Text("Mengisi kolom formulir otomatis...")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(colors.textPrimary)
-                        Text("Sesuai format SIAP NEO Android")
+                        Text("Sesuai format SIAP NEO v2")
                             .font(.system(size: 11.5))
                             .foregroundStyle(colors.textSecondary)
                     }
@@ -6006,11 +7731,37 @@ struct AjuBarconFormSheet: View {
                 .overlay(alignment: .top) {
                     Rectangle().fill(colors.divider).frame(height: 0.75)
                 }
+            } else {
+                HStack(spacing: 8) {
+                    SiapOutlinedButton(
+                        kendalaDone ? "✓ Kendala Tercatat" : "Tandai Kendala",
+                        icon: kendalaDone ? "checkmark.circle.fill" : "exclamationmark.triangle",
+                        color: kendalaDone ? colors.warning : colors.textSecondary
+                    ) {
+                        app.markKendalaTemuanSubmitted(for: target.pib, isTemuan: false)
+                        app.showToast("Status Kendala PIB \(target.pib.noPib) ditandai")
+                    }
+                    SiapOutlinedButton(
+                        temuanDone ? "✓ Temuan Tercatat" : "Tandai Temuan",
+                        icon: temuanDone ? "checkmark.seal.fill" : "flag.fill",
+                        color: temuanDone ? colors.success : colors.secondary
+                    ) {
+                        app.markKendalaTemuanSubmitted(for: target.pib, isTemuan: true)
+                        app.showToast("Status Temuan PIB \(target.pib.noPib) ditandai")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(colors.surface)
+                .overlay(alignment: .top) {
+                    Rectangle().fill(colors.divider).frame(height: 0.75)
+                }
             }
         }
         .onChange(of: webStatus) { newStatus in
             if newStatus == .submitted {
                 if target.isKendalaTemuan {
+                    app.markKendalaTemuanSubmitted(for: target.pib, isTemuan: false)
                     app.showToast("Laporan Kendala/Temuan berhasil dikirim ke Google Form!")
                 } else {
                     app.markBarconSubmitted(for: target.pib)
@@ -6148,17 +7899,25 @@ struct QuickCopyChip: View {
     }
 }
 
-// MARK: - Tab 5: Profil & Pengaturan (Matches Android UserScreenKt)
+// MARK: - V2 Pengaturan Akun FullScreen (1:1 Port of Android v2 UserScreenKt)
 
 struct UserTabView: View {
     private enum UserSheet: String, Identifiable {
         case printer
         case ttdPpf
+        case waTemplates
+        case permissions
+        case storage
+        case about
+        case whatsNew
         var id: String { rawValue }
     }
 
     @EnvironmentObject var app: AppState
     @EnvironmentObject var notifManager: SiapNotificationManager
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var uiPrefs = SiapV2UiPrefs.shared
+    @ObservedObject private var offlineStore = OfflinePhotoStore.shared
     let colors: SiapColors
 
     @State private var isTestingDiag = false
@@ -6168,598 +7927,696 @@ struct UserTabView: View {
     @State private var showLogoutConfirm = false
     @State private var siap3User = UserDefaults.standard.string(forKey: "siapneo_siap3_user") ?? ""
     @State private var siap3Pass = UserDefaults.standard.string(forKey: "siapneo_siap3_pass") ?? ""
+    @State private var showSiap3Fields = false
     @State private var isTestingSiap3 = false
+    @State private var isTestingPrinter = false
+    @State private var printerStatusText: String?
+    @State private var printerStatusOk: Bool = false
     @State private var activeUserSheet: UserSheet?
     @State private var printerConfig = PrinterConnectionConfig.load()
     @State private var ttdCacheBust = UUID().uuidString
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                // Hero Profile Card (SiapCardBrush)
-                HStack(spacing: 14) {
-                    SiapUserAvatarBadge(session: app.session, size: 62)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(app.session?.displayName ?? "-")
-                            .font(.system(size: 16.5, weight: .heavy))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                        Text("NIP \(app.session?.nip ?? "-")")
-                            .font(.system(size: 12.5, design: .monospaced))
-                            .foregroundStyle(SiapColors.brandAmber)
-                        if let jab = app.session?.jabatan, !jab.isEmpty {
-                            Text(jab)
-                                .font(.system(size: 12))
-                                .foregroundStyle(SiapColors.hintOnNavy)
+        VStack(spacing: 0) {
+            V2TonalTopBar(
+                title: "Pengaturan Akun",
+                subtitle: "SIAP NEO v\(app.currentAppVersion)",
+                colors: colors,
+                onBack: { dismiss() },
+                trailing: {
+                    Button {
+                        activeUserSheet = .about
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "info.circle")
+                                .font(.system(size: 11.5, weight: .bold))
+                            Text("Tentang")
+                                .font(.system(size: 11.5, weight: .bold))
                         }
-                        if let email = app.session?.usernameEmail, !email.isEmpty {
-                            Text(email)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Color.white.opacity(0.75))
-                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(colors.primaryContainer)
+                        .foregroundStyle(colors.onPrimaryContainer)
+                        .clipShape(Capsule())
                     }
-                    Spacer()
+                    .buttonStyle(.plain)
                 }
-                .padding(16)
-                .background(colors.cardGradient)
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
+            )
 
-                // Notifikasi Dokumen Pemeriksaan Card (1:1 Mirror Android UserScreenKt + iOS Controls)
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        HStack(spacing: 7) {
-                            Image(systemName: notifManager.isNotificationEnabled ? "bell.badge.fill" : "bell.slash.fill")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(notifManager.isNotificationEnabled && notifManager.isSystemPermissionGranted ? SiapColors.brandAmber : colors.textHint)
-                            Text("Notifikasi Dokumen Baru")
-                                .font(.system(size: 14.5, weight: .bold))
-                                .foregroundStyle(colors.textPrimary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    // 1. Compact Profile Hero Card
+                    HStack(spacing: 13) {
+                        SiapUserAvatarBadge(session: app.session, size: 58)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(app.session?.displayName ?? "-")
+                                .font(.system(size: 16, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                            Text("NIP \(app.session?.nip ?? "-")")
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                .foregroundStyle(SiapColors.brandAmber)
+                            if let jab = app.session?.jabatan, !jab.isEmpty {
+                                Text(jab)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(SiapColors.hintOnNavy)
+                                    .lineLimit(1)
+                            }
+                            if let email = app.session?.usernameEmail, !email.isEmpty {
+                                Text(email)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color.white.opacity(0.76))
+                                    .lineLimit(1)
+                            }
                         }
-                        Spacer()
-                        let badgeColor: Color = (!notifManager.isNotificationEnabled)
-                            ? colors.textHint
-                            : (notifManager.isSystemPermissionGranted ? colors.success : (notifManager.isPermissionDenied ? colors.danger : SiapColors.brandAmber))
-                        Text(notifManager.permissionBadgeLabel)
-                            .font(.system(size: 10, weight: .heavy))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(badgeColor.opacity(0.16))
-                            .foregroundStyle(badgeColor)
-                            .clipShape(Capsule())
+                        Spacer(minLength: 0)
                     }
+                    .padding(14)
+                    .background(colors.cardGradient)
+                    .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .padding(.top, 10)
 
-                    Toggle(isOn: Binding(
-                        get: { notifManager.isNotificationEnabled },
-                        set: { newVal in
-                            Task {
-                                await notifManager.setNotificationEnabled(newVal)
-                                if newVal {
-                                    if notifManager.isPermissionDenied {
-                                        app.showToast("Izin notifikasi ditolak di iOS — aktifkan lewat Pengaturan iPhone")
-                                    } else {
-                                        app.startForegroundDocPolling()
-                                        app.showToast("Notifikasi dokumen pemeriksaan aktif")
+                    // 2. TAMPILAN
+                    v2SectionHeader("TAMPILAN")
+                    VStack(alignment: .leading, spacing: 11) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Mode Tema").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(colors.textSecondary)
+                            HStack(spacing: 7) {
+                                ForEach(SiapThemeMode.allCases) { mode in
+                                    let active = app.themeMode == mode
+                                    Button {
+                                        app.themeMode = mode
+                                    } label: {
+                                        Text(mode.label)
+                                            .font(.system(size: 12, weight: .bold))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 8.5)
+                                            .background(active ? colors.primaryAction : colors.surfaceElevated)
+                                            .foregroundStyle(active ? colors.onPrimaryAction : colors.textPrimary)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                    .stroke(active ? colors.primaryAction : colors.cardBorder, lineWidth: 1)
+                                            )
+                                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                                     }
-                                } else {
-                                    app.showToast("Notifikasi dokumen pemeriksaan dibisukan")
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Notifikasi Dokumen Pemeriksaan")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(colors.textPrimary)
-                            Text(notifManager.isNotificationEnabled
-                                 ? "Aktif: info penunjukan IP baru (cek layar 25 dtk & latar)"
-                                 : "Dibisukan")
-                                .font(.system(size: 11))
-                                .foregroundStyle(colors.textHint)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Kepadatan Kartu").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(colors.textSecondary)
+                            HStack(spacing: 7) {
+                                ForEach(SiapUiDensity.allCases) { d in
+                                    let active = app.uiDensity == d
+                                    Button {
+                                        app.uiDensity = d
+                                    } label: {
+                                        Text(d.label)
+                                            .font(.system(size: 12, weight: .bold))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 8.5)
+                                            .background(active ? colors.primaryAction : colors.surfaceElevated)
+                                            .foregroundStyle(active ? colors.onPrimaryAction : colors.textPrimary)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                    .stroke(active ? colors.primaryAction : colors.cardBorder, lineWidth: 1)
+                                            )
+                                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
                         }
                     }
-                    .tint(colors.primaryAction)
+                    .padding(13)
+                    .background(colors.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-                    if notifManager.isPermissionDenied {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(colors.danger)
-                            Text("Izin notifikasi iPhone nonaktif. Ketuk Buka Pengaturan untuk mengizinkan notifikasi SIAP NEO.")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(colors.danger)
-                            Spacer()
-                            Button {
-                                notifManager.openSystemNotificationSettings()
-                            } label: {
-                                Text("Pengaturan")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(colors.danger)
-                                    .foregroundStyle(.white)
-                                    .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
+                    // 3. LAYANAN (Template WA, TTD PPF, SIAP 3.0)
+                    v2SectionHeader("LAYANAN")
+                    VStack(spacing: 0) {
+                        v2MenuRow(
+                            icon: "text.bubble.fill",
+                            iconColor: Color(hex: 0x16A34A),
+                            title: "Template WhatsApp",
+                            subtitle: "Atur format pesan PJ & PFPD + {Nama} pengirim",
+                            badge: nil
+                        ) {
+                            activeUserSheet = .waTemplates
                         }
-                        .padding(9)
-                        .background(colors.danger.opacity(0.12))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    } else if !notifManager.isBackgroundRefreshAvailable {
-                        HStack(spacing: 8) {
-                            Image(systemName: "clock.badge.exclamationmark")
-                                .font(.system(size: 12))
-                                .foregroundStyle(colors.warningBoxText)
-                            Text("Segarkan App di Latar mati — aktifkan di Pengaturan iOS agar cek otomatis tetap berjalan saat aplikasi di latar.")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(colors.warningBoxText)
-                            Spacer()
-                            Button {
-                                notifManager.openAppSettings()
-                            } label: {
-                                Text("Atur")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(SiapColors.brandAmber)
-                                    .foregroundStyle(Color(hex: 0x0B131D))
-                                    .clipShape(Capsule())
+
+                        Divider().overlay(colors.divider).padding(.leading, 48)
+
+                        // TTD PPF compact inline row + preview
+                        VStack(alignment: .leading, spacing: 9) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "signature")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(colors.primaryAction)
+                                    .frame(width: 30, height: 30)
+                                    .background(colors.primaryContainer)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                                VStack(alignment: .leading, spacing: 1.5) {
+                                    Text("Tanda Tangan Pemeriksa (TTD PPF)")
+                                        .font(.system(size: 13.5, weight: .bold))
+                                        .foregroundStyle(colors.textPrimary)
+                                    Text("Digunakan otomatis pada dokumen BAP")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(colors.textSecondary)
+                                }
+                                Spacer()
+                                Button {
+                                    activeUserSheet = .ttdPpf
+                                } label: {
+                                    Text("Ubah")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(colors.primaryAction)
+                                        .foregroundStyle(colors.onPrimaryAction)
+                                        .clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color.white)
+                                    .frame(height: 92)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .stroke(colors.cardBorder, lineWidth: 1)
+                                    )
+
+                                if let nip = app.session?.nip, !nip.isEmpty,
+                                   let url = URL(string: "\(SiapCrypto.ttdPpfAssetsBase)/\(SiapCrypto.sanitizeToken(nip)).png?v=\(ttdCacheBust)") {
+                                    AsyncImage(url: url) { phase in
+                                        switch phase {
+                                        case .success(let img):
+                                            img.resizable().scaledToFit()
+                                                .frame(maxHeight: 74)
+                                                .padding(8)
+                                        case .empty:
+                                            ProgressView().tint(SiapColors.brandNavy)
+                                        case .failure:
+                                            Text("Belum ada tanda tangan tersimpan")
+                                                .font(.system(size: 11.5, weight: .medium))
+                                                .foregroundStyle(Color.gray)
+                                        @unknown default:
+                                            EmptyView()
+                                        }
+                                    }
+                                    .id(ttdCacheBust)
+                                } else {
+                                    Text("Belum ada tanda tangan tersimpan")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(Color.gray)
+                                }
+                            }
                         }
-                        .padding(9)
-                        .background(colors.warningBoxBg)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    } else {
-                        HStack(spacing: 6) {
-                            Image(systemName: "checkmark.circle.fill")
+                        .padding(13)
+
+                        Divider().overlay(colors.divider).padding(.leading, 48)
+
+                        // Collapsible Kredensial SIAP 3.0
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) { showSiap3Fields.toggle() }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "key.fill")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(colors.secondary)
+                                    .frame(width: 30, height: 30)
+                                    .background(colors.secondary.opacity(0.14))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                VStack(alignment: .leading, spacing: 1.5) {
+                                    Text("Kredensial SIAP 3.0 (Lampiran & BAP)")
+                                        .font(.system(size: 13.5, weight: .bold))
+                                        .foregroundStyle(colors.textPrimary)
+                                    Text(siap3User.isEmpty ? "Otomatis mengikuti akun login SIAP NEO" : "Akun kustom: \(siap3User)")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(colors.textSecondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Image(systemName: showSiap3Fields ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(colors.textHint)
+                            }
+                            .padding(13)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if showSiap3Fields {
+                            VStack(alignment: .leading, spacing: 9) {
+                                Text("Kosongkan jika sama dengan akun login SIAP NEO. Isi manual hanya jika akun web SIAP 3.0 berbeda.")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(colors.textHint)
+
+                                TextField("Username / NIP SIAP 3.0 (opsional)", text: $siap3User)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(colors.textPrimary)
+                                    .padding(10)
+                                    .background(colors.surfaceElevated)
+                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                                SecureField("Password SIAP 3.0 (opsional)", text: $siap3Pass)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(colors.textPrimary)
+                                    .padding(10)
+                                    .background(colors.surfaceElevated)
+                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                                HStack(spacing: 8) {
+                                    SiapOutlinedButton("Simpan", icon: "checkmark", color: colors.secondary) {
+                                        UserDefaults.standard.set(siap3User.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "siapneo_siap3_user")
+                                        UserDefaults.standard.set(siap3Pass, forKey: "siapneo_siap3_pass")
+                                        SiapApiClient.shared.invalidateSiap3Session()
+                                        app.showToast("Kredensial SIAP 3.0 disimpan")
+                                    }
+                                    SiapFilledButton(
+                                        isTestingSiap3 ? "Menguji..." : "Tes Login",
+                                        icon: "key.fill",
+                                        bg: colors.primaryAction,
+                                        fg: colors.onPrimaryAction,
+                                        isLoading: isTestingSiap3
+                                    ) {
+                                        UserDefaults.standard.set(siap3User.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "siapneo_siap3_user")
+                                        UserDefaults.standard.set(siap3Pass, forKey: "siapneo_siap3_pass")
+                                        Task {
+                                            isTestingSiap3 = true
+                                            defer { isTestingSiap3 = false }
+                                            do {
+                                                try await SiapApiClient.shared.ensureSiap3Login(
+                                                    username: app.session?.username ?? "",
+                                                    password: app.session?.password ?? "",
+                                                    fallbackEmail: app.session?.usernameEmail ?? "",
+                                                    force: true
+                                                )
+                                                app.showToast("Login SIAP 3.0 Berhasil! Lampiran siap dibuka.")
+                                            } catch {
+                                                app.showToast("SIAP 3.0 gagal: \(error.localizedDescription)")
+                                            }
+                                        }
+                                    }
+                                    .disabled(isTestingSiap3)
+                                }
+                            }
+                            .padding(.horizontal, 13)
+                            .padding(.bottom, 13)
+                        }
+                    }
+                    .background(colors.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    // 4. PRINTER SMART CARD (V2 Inline Clipboard Parser + Quick Test)
+                    v2SectionHeader("PRINTER KANTOR (SIAP PRINT)")
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            HStack(spacing: 8) {
+                                Image(systemName: "printer.filled.and.paper")
+                                    .font(.system(size: 14.5, weight: .bold))
+                                    .foregroundStyle(SiapColors.brandAmber)
+                                Text("Server SIAP Print")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(colors.textPrimary)
+                            }
+                            Spacer()
+                            V2StatusChip(
+                                text: printerConfig.isConfigured ? "TERKONFIGURASI" : "BELUM DIATUR",
+                                tone: printerConfig.isConfigured ? .proses : .pending,
+                                colors: colors
+                            )
+                        }
+
+                        if printerConfig.isConfigured {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Mode: \(printerConfig.mode.label)")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(colors.textSecondary)
+                                if let first = printerConfig.candidateBaseUrls().first {
+                                    Text(first.url)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(colors.textPrimary)
+                                        .lineLimit(1)
+                                }
+                                if !printerConfig.printerName.isEmpty {
+                                    Text("Printer: \(printerConfig.printerName)")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(colors.textHint)
+                                }
+                            }
+                        } else {
+                            Text("Salin alamat Funnel, Tailscale, atau IP LAN dari PC SIAP Print lalu ketuk Tempel Alamat di bawah.")
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(colors.success)
-                            Text(notifManager.lastCheckDisplay.isEmpty
-                                 ? "Segarkan App di Latar siap • Cek otomatis aktif"
-                                 : "Cek terakhir \(notifManager.lastCheckDisplay)" + (notifManager.lastBackgroundCheckDisplay.isEmpty ? "" : " • Latar \(notifManager.lastBackgroundCheckDisplay)"))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(colors.textSecondary)
+                                .foregroundStyle(colors.textHint)
+                        }
+
+                        if let statusTxt = printerStatusText {
+                            HStack(spacing: 6) {
+                                Image(systemName: printerStatusOk ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(printerStatusOk ? colors.success : colors.danger)
+                                Text(statusTxt)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(printerStatusOk ? colors.success : colors.danger)
+                                    .lineLimit(2)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background((printerStatusOk ? colors.success : colors.danger).opacity(0.11))
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+
+                        HStack(spacing: 8) {
+                            SiapOutlinedButton("Tempel Alamat", icon: "doc.on.clipboard", color: colors.secondary) {
+                                pasteSmartPrinterAddress()
+                            }
+                            if printerConfig.isConfigured {
+                                SiapOutlinedButton(isTestingPrinter ? "Uji..." : "Tes Koneksi", icon: "bolt.horizontal.circle", color: SiapColors.brandAmber) {
+                                    Task { await quickTestPrinter() }
+                                }
+                                .disabled(isTestingPrinter)
+                            }
+                        }
+
+                        SiapFilledButton(
+                            "Pengaturan Lengkap Printer",
+                            icon: "printer.fill",
+                            bg: colors.primaryAction,
+                            fg: colors.onPrimaryAction
+                        ) {
+                            activeUserSheet = .printer
+                        }
+                    }
+                    .padding(13)
+                    .background(colors.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    // 5. PERANGKAT (Izin & Notifikasi + Diagnostik)
+                    v2SectionHeader("PERANGKAT")
+                    VStack(spacing: 0) {
+                        v2MenuRow(
+                            icon: notifManager.isNotificationEnabled ? "bell.badge.fill" : "bell.slash.fill",
+                            iconColor: notifManager.isNotificationEnabled && notifManager.isSystemPermissionGranted ? SiapColors.brandAmber : colors.textHint,
+                            title: "Notifikasi & Izin Perangkat",
+                            subtitle: notifManager.isNotificationEnabled
+                                ? "Aktif • Kamera, Lokasi, Galeri & Latar"
+                                : "Notifikasi dibisukan • Kelola 5 izin perangkat",
+                            badge: notifManager.permissionBadgeLabel
+                        ) {
+                            activeUserSheet = .permissions
+                        }
+
+                        HStack(spacing: 8) {
+                            SiapOutlinedButton(
+                                isCheckingNewDocs ? "Memeriksa..." : "Cek Dokumen",
+                                icon: "arrow.triangle.2.circlepath",
+                                color: colors.secondary
+                            ) {
+                                Task {
+                                    isCheckingNewDocs = true
+                                    defer { isCheckingNewDocs = false }
+                                    _ = await app.checkNewDocsOnce(manual: true)
+                                }
+                            }
+                            .disabled(isCheckingNewDocs)
+
+                            SiapFilledButton(
+                                isSendingTestNotif ? "Mengirim..." : "Tes Notifikasi",
+                                icon: "bell.badge",
+                                bg: colors.primaryAction,
+                                fg: colors.onPrimaryAction,
+                                isLoading: isSendingTestNotif
+                            ) {
+                                Task {
+                                    isSendingTestNotif = true
+                                    defer { isSendingTestNotif = false }
+                                    let sent = await notifManager.sendTestNotification(samplePib: app.pibs.first)
+                                    if sent {
+                                        app.showToast("Notifikasi tes dikirim! Tahan banner untuk aksi Buka PIB / Hubungi PJ.")
+                                    } else {
+                                        app.showToast("Izin notifikasi belum diizinkan — buka Pengaturan iPhone")
+                                        notifManager.openSystemNotificationSettings()
+                                    }
+                                }
+                            }
+                            .disabled(isSendingTestNotif)
+                        }
+                        .padding(.horizontal, 13)
+                        .padding(.bottom, 12)
+
+                        Divider().overlay(colors.divider).padding(.leading, 48)
+
+                        // Diagnostik Koneksi
+                        VStack(alignment: .leading, spacing: 9) {
+                            HStack {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "network")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundStyle(colors.primaryAction)
+                                        .frame(width: 30, height: 30)
+                                        .background(colors.primaryContainer)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    Text("Diagnostik Koneksi Server")
+                                        .font(.system(size: 13.5, weight: .bold))
+                                        .foregroundStyle(colors.textPrimary)
+                                }
+                                Spacer()
+                                Button {
+                                    Task { await runDiagnostics() }
+                                } label: {
+                                    Text(isTestingDiag ? "Menguji..." : "Uji Server")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(colors.primaryContainer)
+                                        .foregroundStyle(colors.onPrimaryContainer)
+                                        .clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isTestingDiag)
+                            }
+
+                            if !diagResults.isEmpty {
+                                ForEach(diagResults, id: \.0) { name, ok, detail in
+                                    HStack {
+                                        Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                            .foregroundStyle(ok ? colors.success : colors.danger)
+                                        Text(name)
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundStyle(colors.textPrimary)
+                                        Spacer()
+                                        Text(detail)
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(colors.textSecondary)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(13)
+                    }
+                    .background(colors.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .task {
+                        await notifManager.refreshSystemStatus()
+                    }
+
+                    // 6. LAINNYA (Versi & Update OTA, Yang Baru, Panduan, Cache, Tab Manual PIB)
+                    v2SectionHeader("LAINNYA")
+                    VStack(spacing: 0) {
+                        v2MenuRow(
+                            icon: "sparkles",
+                            iconColor: SiapColors.brandAmber,
+                            title: "Yang Baru di v2.0.0",
+                            subtitle: "Daftar lengkap pembaruan antarmuka & fitur v2",
+                            badge: "v2.0"
+                        ) {
+                            activeUserSheet = .whatsNew
+                        }
+
+                        Divider().overlay(colors.divider).padding(.leading, 48)
+
+                        v2MenuRow(
+                            icon: "book.pages.fill",
+                            iconColor: colors.primaryAction,
+                            title: "Panduan Awal SIAP NEO v2",
+                            subtitle: "Putar ulang 8 slide pengenalan fitur v2.0",
+                            badge: nil
+                        ) {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                CoachMarkStore.shared.replayMigrationStory()
+                            }
+                        }
+
+                        Divider().overlay(colors.divider).padding(.leading, 48)
+
+                        v2MenuRow(
+                            icon: "arrow.counterclockwise.circle.fill",
+                            iconColor: colors.secondary,
+                            title: "Ulangi Panduan Tab",
+                            subtitle: "Tampilkan kembali petunjuk interaktif di tiap tab",
+                            badge: nil
+                        ) {
+                            CoachMarkStore.shared.resetAllTabs()
+                            app.showToast("Panduan tab direset — akan tampil saat berpindah tab")
+                        }
+
+                        Divider().overlay(colors.divider).padding(.leading, 48)
+
+                        v2MenuRow(
+                            icon: "externaldrive.fill",
+                            iconColor: colors.primaryAction,
+                            title: "Penyimpanan & Cache",
+                            subtitle: offlineStore.items.isEmpty
+                                ? "Kelola cache PDF dokumen & foto sementara"
+                                : "\(offlineStore.items.count) foto offline tersimpan di perangkat",
+                            badge: offlineStore.items.isEmpty ? nil : "\(offlineStore.items.count) Offline"
+                        ) {
+                            activeUserSheet = .storage
+                        }
+
+                        Divider().overlay(colors.divider).padding(.leading, 48)
+
+                        Toggle(isOn: $uiPrefs.showManualPibTab) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "doc.text.fill")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(colors.textSecondary)
+                                    .frame(width: 30, height: 30)
+                                    .background(colors.surfaceElevated)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                VStack(alignment: .leading, spacing: 1.5) {
+                                    Text("Tab Manual PIB")
+                                        .font(.system(size: 13.5, weight: .bold))
+                                        .foregroundStyle(colors.textPrimary)
+                                    Text("Tampilkan tab input PIB manual di bilah bawah")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(colors.textSecondary)
+                                }
+                            }
+                        }
+                        .tint(colors.primaryAction)
+                        .padding(13)
+                    }
+                    .background(colors.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    // 7. PEMBARUAN OTOMATIS (TrollStore 1-Tap OTA — iOS Native Exclusive)
+                    v2SectionHeader("PEMBARUAN OTOMATIS (TROLLSTORE)")
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Versi Terpasang")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundStyle(colors.textPrimary)
+                            Spacer()
+                            Text("v\(app.currentAppVersion) (Build \(app.currentAppBuild))")
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(colors.secondary)
+                        }
+
+                        HStack(spacing: 6) {
+                            Image(systemName: app.isTrollStoreUrlSchemeReady ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(app.isTrollStoreUrlSchemeReady ? colors.success : colors.warningBoxText)
+                            Text(app.isTrollStoreUrlSchemeReady
+                                 ? "TrollStore 1-Tap Siap (URL Scheme Aktif)"
+                                 : "Aktifkan URL Scheme di TrollStore → Settings untuk 1-Tap Update")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(app.isTrollStoreUrlSchemeReady ? colors.success : colors.warningBoxText)
                             Spacer()
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
-                        .background(colors.success.opacity(0.11))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-
-                    HStack(spacing: 8) {
-                        SiapOutlinedButton(
-                            isCheckingNewDocs ? "Memeriksa..." : "Cek Dokumen",
-                            icon: "arrow.triangle.2.circlepath",
-                            color: colors.secondary
-                        ) {
-                            Task {
-                                isCheckingNewDocs = true
-                                defer { isCheckingNewDocs = false }
-                                _ = await app.checkNewDocsOnce(manual: true)
-                            }
-                        }
-                        .disabled(isCheckingNewDocs)
-
-                        SiapFilledButton(
-                            isSendingTestNotif ? "Mengirim..." : "Tes Notifikasi",
-                            icon: "bell.badge",
-                            bg: colors.primaryAction,
-                            fg: colors.onPrimaryAction,
-                            isLoading: isSendingTestNotif
-                        ) {
-                            Task {
-                                isSendingTestNotif = true
-                                defer { isSendingTestNotif = false }
-                                let sent = await notifManager.sendTestNotification(samplePib: app.pibs.first)
-                                if sent {
-                                    app.showToast("Notifikasi tes dikirim! Tahan banner untuk aksi Buka PIB / Hubungi PJ.")
-                                } else {
-                                    app.showToast("Izin notifikasi belum diizinkan — buka Pengaturan iPhone")
-                                    notifManager.openSystemNotificationSettings()
-                                }
-                            }
-                        }
-                        .disabled(isSendingTestNotif)
-                    }
-                }
-                .padding(14)
-                .background(colors.surface)
-                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                .padding(.horizontal, 12)
-                .task {
-                    await notifManager.refreshSystemStatus()
-                }
-
-                // Theme & UI Density Card (Matches Android ThemeOptionChip + UiDensityOptionChip)
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Tampilan & Tema")
-                        .font(.system(size: 14.5, weight: .bold))
-                        .foregroundStyle(colors.textPrimary)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Mode Tema").font(.system(size: 12)).foregroundStyle(colors.textHint)
-                        HStack(spacing: 8) {
-                            ForEach(SiapThemeMode.allCases) { mode in
-                                let active = app.themeMode == mode
-                                Button {
-                                    app.themeMode = mode
-                                } label: {
-                                    Text(mode.label)
-                                        .font(.system(size: 12.5, weight: .bold))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 9)
-                                        .background(active ? colors.primaryAction : colors.surfaceElevated)
-                                        .foregroundStyle(active ? colors.onPrimaryAction : colors.textPrimary)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Kepadatan Kartu").font(.system(size: 12)).foregroundStyle(colors.textHint)
-                        HStack(spacing: 8) {
-                            ForEach(SiapUiDensity.allCases) { d in
-                                let active = app.uiDensity == d
-                                Button {
-                                    app.uiDensity = d
-                                } label: {
-                                    Text(d.label)
-                                        .font(.system(size: 12.5, weight: .bold))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 9)
-                                        .background(active ? colors.primaryAction : colors.surfaceElevated)
-                                        .foregroundStyle(active ? colors.onPrimaryAction : colors.textPrimary)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        Text("Mengatur ukuran & jarak kartu PIB di Beranda/Browse (Kompak Pro muat lebih banyak dokumen).")
-                            .font(.system(size: 11))
-                            .foregroundStyle(colors.textHint)
-                    }
-                }
-                .padding(14)
-                .background(colors.surface)
-                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                .padding(.horizontal, 12)
-
-                // TTD Pemeriksa (PPF) Card — Single Clean Preview Box + Modal Pad (Matches Android UserScreenKt)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Tanda Tangan Pemeriksa (TTD PPF)")
-                        .font(.system(size: 14.5, weight: .bold))
-                        .foregroundStyle(colors.textPrimary)
-
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white)
-                            .frame(height: 118)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(colors.cardBorder, lineWidth: 1)
-                            )
-
-                        if let nip = app.session?.nip, !nip.isEmpty,
-                           let url = URL(string: "\(SiapCrypto.ttdPpfAssetsBase)/\(SiapCrypto.sanitizeToken(nip)).png?v=\(ttdCacheBust)") {
-                            AsyncImage(url: url) { phase in
-                                switch phase {
-                                case .success(let img):
-                                    img.resizable().scaledToFit()
-                                        .frame(maxHeight: 98)
-                                        .padding(10)
-                                case .empty:
-                                    ProgressView().tint(SiapColors.brandNavy)
-                                case .failure:
-                                    VStack(spacing: 4) {
-                                        Image(systemName: "signature")
-                                            .font(.system(size: 24))
-                                            .foregroundStyle(Color.gray.opacity(0.6))
-                                        Text("Belum ada tanda tangan tersimpan")
-                                            .font(.system(size: 11.5, weight: .medium))
-                                            .foregroundStyle(Color.gray)
-                                    }
-                                @unknown default:
-                                    EmptyView()
-                                }
-                            }
-                            .id(ttdCacheBust)
-                        } else {
-                            Text("Belum ada tanda tangan tersimpan")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(Color.gray)
-                        }
-                    }
-
-                    SiapFilledButton(
-                        "Ubah / Buat Tanda Tangan",
-                        icon: "signature",
-                        bg: colors.primaryAction,
-                        fg: colors.onPrimaryAction
-                    ) {
-                        activeUserSheet = .ttdPpf
-                    }
-                }
-                .padding(14)
-                .background(colors.surface)
-                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                .padding(.horizontal, 12)
-
-                // Kredensial SIAP 3.0 (Lampiran Dokumen & BAP)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Kredensial SIAP 3.0 (Lampiran & BAP)")
-                        .font(.system(size: 14.5, weight: .bold))
-                        .foregroundStyle(colors.textPrimary)
-                    Text("Kosongkan jika sama dengan akun login SIAP NEO. Isi manual hanya jika akun web SIAP 3.0 berbeda.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(colors.textHint)
-
-                    TextField("Username / NIP SIAP 3.0 (opsional)", text: $siap3User)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(colors.textPrimary)
-                        .padding(11)
-                        .background(colors.surfaceElevated)
+                        .background(app.isTrollStoreUrlSchemeReady ? colors.success.opacity(0.14) : colors.warningBoxBg)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                    SecureField("Password SIAP 3.0 (opsional)", text: $siap3Pass)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(colors.textPrimary)
-                        .padding(11)
-                        .background(colors.surfaceElevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                    HStack(spacing: 8) {
-                        SiapOutlinedButton("Simpan", icon: "checkmark", color: colors.secondary) {
-                            UserDefaults.standard.set(siap3User.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "siapneo_siap3_user")
-                            UserDefaults.standard.set(siap3Pass, forKey: "siapneo_siap3_pass")
-                            SiapApiClient.shared.invalidateSiap3Session()
-                            app.showToast("Kredensial SIAP 3.0 disimpan")
-                        }
-                        SiapFilledButton(
-                            isTestingSiap3 ? "Menguji..." : "Tes Login SIAP 3.0",
-                            icon: "key.fill",
-                            bg: colors.primaryAction,
-                            fg: colors.onPrimaryAction,
-                            isLoading: isTestingSiap3
-                        ) {
-                            UserDefaults.standard.set(siap3User.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "siapneo_siap3_user")
-                            UserDefaults.standard.set(siap3Pass, forKey: "siapneo_siap3_pass")
-                            Task {
-                                isTestingSiap3 = true
-                                defer { isTestingSiap3 = false }
-                                do {
-                                    try await SiapApiClient.shared.ensureSiap3Login(
-                                        username: app.session?.username ?? "",
-                                        password: app.session?.password ?? "",
-                                        fallbackEmail: app.session?.usernameEmail ?? "",
-                                        force: true
-                                    )
-                                    app.showToast("Login SIAP 3.0 Berhasil! Lampiran siap dibuka.")
-                                } catch {
-                                    app.showToast("SIAP 3.0 gagal: \(error.localizedDescription)")
-                                }
-                            }
-                        }
-                        .disabled(isTestingSiap3)
-                    }
-                }
-                .padding(14)
-                .background(colors.surface)
-                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                .padding(.horizontal, 12)
-
-                // Printer BAP (SIAP Print PC & AirPrint — Mirror Android Akun > Printer)
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        HStack(spacing: 7) {
-                            Image(systemName: "printer.filled.and.paper")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(SiapColors.brandAmber)
-                            Text("Printer BAP (SIAP Print)")
-                                .font(.system(size: 14.5, weight: .bold))
-                                .foregroundStyle(colors.textPrimary)
-                        }
-                        Spacer()
-                        Text(printerConfig.isConfigured ? "TERKONFIGURASI" : "BELUM DIATUR")
-                            .font(.system(size: 10, weight: .heavy))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background((printerConfig.isConfigured ? colors.success : SiapColors.brandAmber).opacity(0.16))
-                            .foregroundStyle(printerConfig.isConfigured ? colors.success : SiapColors.brandAmber)
-                            .clipShape(Capsule())
-                    }
-
-                    if printerConfig.isConfigured {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Mode: \(printerConfig.mode.label)")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(colors.textSecondary)
-                            if let first = printerConfig.candidateBaseUrls().first {
-                                Text("Alamat: \(first.url)")
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundStyle(colors.textHint)
-                            }
-                            if !printerConfig.printerName.isEmpty {
-                                Text("Printer: \(printerConfig.printerName)")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(colors.textHint)
-                            }
-                        }
-                    } else {
-                        Text("Atur server SIAP Print PC (LAN / Tailscale / Funnel port 1234) seperti di SIAP NEO Android untuk cetak BAP langsung, atau gunakan AirPrint iOS saat membuka BAP.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(colors.textHint)
-                    }
-
-                    SiapFilledButton(
-                        "Atur Server SIAP Print",
-                        icon: "printer.fill",
-                        bg: colors.primaryAction,
-                        fg: colors.onPrimaryAction
-                    ) {
-                        activeUserSheet = .printer
-                    }
-                }
-                .padding(14)
-                .background(colors.surface)
-                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                .padding(.horizontal, 12)
-
-                // Pembaruan Otomatis (TrollStore 1-Tap Updater — Mirror Android AppUpdater)
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("Pembaruan Otomatis")
-                            .font(.system(size: 14.5, weight: .bold))
-                            .foregroundStyle(colors.textPrimary)
-                        Spacer()
-                        Text("v\(app.currentAppVersion) (\(app.currentAppBuild))")
-                            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(colors.secondary)
-                    }
-
-                    HStack(spacing: 6) {
-                        Image(systemName: app.isTrollStoreUrlSchemeReady ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(app.isTrollStoreUrlSchemeReady ? colors.success : colors.warningBoxText)
-                        Text(app.isTrollStoreUrlSchemeReady
-                             ? "TrollStore 1-Tap Siap (URL Scheme Aktif)"
-                             : "Aktifkan URL Scheme di TrollStore → Settings untuk 1-Tap Update")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(app.isTrollStoreUrlSchemeReady ? colors.success : colors.warningBoxText)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(app.isTrollStoreUrlSchemeReady ? colors.success.opacity(0.14) : colors.warningBoxBg)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                    Toggle(isOn: $app.autoCheckUpdates) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Cek Update Otomatis")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(colors.textPrimary)
-                            Text(app.lastUpdateCheckText.isEmpty
-                                 ? "Otomatis cek server update setiap buka aplikasi"
-                                 : "Server update aktif • \(app.lastUpdateCheckText)")
-                                .font(.system(size: 11))
-                                .foregroundStyle(colors.textHint)
-                        }
-                    }
-                    .tint(colors.secondary)
-
-                    HStack(spacing: 8) {
-                        SiapOutlinedButton(
-                            app.isCheckingUpdate ? "Memeriksa..." : "Cek Sekarang",
-                            icon: "arrow.triangle.2.circlepath",
-                            color: colors.secondary
-                        ) {
-                            Task { await app.checkForAppUpdate(silent: false, force: true) }
-                        }
-                        .disabled(app.isCheckingUpdate)
-
-                        SiapFilledButton(
-                            app.availableUpdate != nil ? "Update v\(app.availableUpdate!.remoteVersion)" : "Install Latest",
-                            icon: "arrow.down.circle.fill",
-                            bg: colors.primaryAction,
-                            fg: colors.onPrimaryAction
-                        ) {
-                            if app.availableUpdate != nil {
-                                app.showUpdatePromptSheet = true
-                            } else {
-                                let info = AppUpdateInfo(
-                                    remoteVersion: app.currentAppVersion,
-                                    remoteBuild: app.currentAppBuild,
-                                    ipaDownloadUrl: "https://github.com/rianpermana7io/SiapNEO/releases/download/latest/SIAPNeo-iOS.ipa",
-                                    ipaSizeBytes: 0,
-                                    publishedAt: "",
-                                    notes: "",
-                                    mandatory: false
-                                )
-                                app.triggerTrollStoreUpdate(info)
-                            }
-                        }
-                    }
-                }
-                .padding(14)
-                .background(colors.surface)
-                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                .padding(.horizontal, 12)
-
-                // Diagnostik Server Card
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("Diagnostik Koneksi")
-                            .font(.system(size: 14.5, weight: .bold))
-                            .foregroundStyle(colors.textPrimary)
-                        Spacer()
-                        Button {
-                            Task { await runDiagnostics() }
-                        } label: {
-                            Text(isTestingDiag ? "Menguji..." : "Uji Server")
-                                .font(.system(size: 12, weight: .bold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(colors.primaryContainer)
-                                .foregroundStyle(colors.onPrimaryContainer)
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isTestingDiag)
-                    }
-
-                    if !diagResults.isEmpty {
-                        ForEach(diagResults, id: \.0) { name, ok, detail in
-                            HStack {
-                                Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                    .foregroundStyle(ok ? colors.success : colors.danger)
-                                Text(name)
+                        Toggle(isOn: $app.autoCheckUpdates) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Cek Update Otomatis")
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(colors.textPrimary)
-                                Spacer()
-                                Text(detail)
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundStyle(colors.textSecondary)
+                                Text(app.lastUpdateCheckText.isEmpty
+                                     ? "Otomatis cek server update setiap buka aplikasi"
+                                     : "Server update aktif • \(app.lastUpdateCheckText)")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(colors.textHint)
+                            }
+                        }
+                        .tint(colors.secondary)
+
+                        HStack(spacing: 8) {
+                            SiapOutlinedButton(
+                                app.isCheckingUpdate ? "Memeriksa..." : "Cek Sekarang",
+                                icon: "arrow.triangle.2.circlepath",
+                                color: colors.secondary
+                            ) {
+                                Task { await app.checkForAppUpdate(silent: false, force: true) }
+                            }
+                            .disabled(app.isCheckingUpdate)
+
+                            SiapFilledButton(
+                                app.availableUpdate != nil ? "Update v\(app.availableUpdate!.remoteVersion)" : "Install Latest",
+                                icon: "arrow.down.circle.fill",
+                                bg: colors.primaryAction,
+                                fg: colors.onPrimaryAction
+                            ) {
+                                if app.availableUpdate != nil {
+                                    app.showUpdatePromptSheet = true
+                                } else {
+                                    let info = AppUpdateInfo(
+                                        remoteVersion: app.currentAppVersion,
+                                        remoteBuild: app.currentAppBuild,
+                                        ipaDownloadUrl: "https://github.com/rianpermana7io/SiapNEO/releases/download/latest/SIAPNeo-iOS.ipa",
+                                        ipaSizeBytes: 0,
+                                        publishedAt: "",
+                                        notes: "",
+                                        mandatory: false
+                                    )
+                                    app.triggerTrollStoreUpdate(info)
+                                }
                             }
                         }
                     }
-                }
-                .padding(14)
-                .background(colors.surface)
-                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                .padding(.horizontal, 12)
+                    .padding(13)
+                    .background(colors.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-                // Logout Button
-                SiapOutlinedButton(
-                    "Keluar Akun SIAP NEO",
-                    icon: "rectangle.portrait.and.arrow.right",
-                    color: colors.danger,
-                    bg: colors.danger.opacity(0.1)
-                ) {
-                    showLogoutConfirm = true
+                    // Logout Button
+                    SiapOutlinedButton(
+                        "Keluar Akun SIAP NEO",
+                        icon: "rectangle.portrait.and.arrow.right",
+                        color: colors.danger,
+                        bg: colors.danger.opacity(0.08)
+                    ) {
+                        showLogoutConfirm = true
+                    }
+
+                    Text("SIAP NEO v\(app.currentAppVersion) (Build \(app.currentAppBuild)) • KPU BC Tipe A Tanjung Priok")
+                        .font(.system(size: 11))
+                        .foregroundStyle(colors.textHint)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.bottom, 18)
                 }
                 .padding(.horizontal, 12)
-
-                Text("SIAP NEO iOS Native v\(app.currentAppVersion) • KPU BC Tipe A Tanjung Priok")
-                    .font(.system(size: 11))
-                    .foregroundStyle(colors.textHint)
-                    .padding(.bottom, 14)
             }
         }
+        .background(colors.backdrop.ignoresSafeArea())
         .sheet(item: $activeUserSheet, onDismiss: {
             printerConfig = PrinterConnectionConfig.load()
         }) { sheet in
@@ -6774,14 +8631,149 @@ struct UserTabView: View {
                 }
                 .environmentObject(app)
                 .preferredColorScheme(app.themeMode.preferredColorScheme)
+            case .waTemplates:
+                WaTemplateEditorSheet(colors: colors)
+                    .environmentObject(app)
+                    .preferredColorScheme(app.themeMode.preferredColorScheme)
+            case .permissions:
+                SetupPhonePermissionsSheet(colors: colors)
+                    .environmentObject(app)
+                    .environmentObject(notifManager)
+                    .preferredColorScheme(app.themeMode.preferredColorScheme)
+            case .storage:
+                StorageAndBackupSheet(colors: colors)
+                    .environmentObject(app)
+                    .preferredColorScheme(app.themeMode.preferredColorScheme)
+            case .about:
+                AboutSiapNeoV2Sheet(colors: colors)
+                    .preferredColorScheme(app.themeMode.preferredColorScheme)
+            case .whatsNew:
+                WhatsNewV2Sheet(colors: colors)
+                    .preferredColorScheme(app.themeMode.preferredColorScheme)
             }
         }
         .alert("Keluar Akun?", isPresented: $showLogoutConfirm) {
             Button("Batal", role: .cancel) {}
-            Button("Keluar", role: .destructive) { app.logout() }
+            Button("Keluar", role: .destructive) {
+                dismiss()
+                app.logout()
+            }
         } message: {
             Text("Anda yakin ingin keluar dari akun SIAP NEO?")
         }
+    }
+
+    private func v2SectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 10.5, weight: .heavy))
+            .tracking(0.8)
+            .foregroundStyle(colors.textHint)
+            .padding(.leading, 4)
+            .padding(.top, 2)
+    }
+
+    private func v2MenuRow(
+        icon: String,
+        iconColor: Color,
+        title: String,
+        subtitle: String,
+        badge: String?,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(iconColor)
+                    .frame(width: 30, height: 30)
+                    .background(iconColor.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(title)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(colors.textPrimary)
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(colors.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                if let badge, !badge.isEmpty {
+                    Text(badge)
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(colors.primaryContainer)
+                        .foregroundStyle(colors.onPrimaryContainer)
+                        .clipShape(Capsule())
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(colors.textHint)
+            }
+            .padding(13)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func pasteSmartPrinterAddress() {
+        let clip = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clip.isEmpty else {
+            app.showToast("Clipboard kosong — salin alamat SIAP Print dari PC terlebih dahulu")
+            return
+        }
+        guard let parsed = PrinterConnectionConfig.parseSmartUrl(clip) else {
+            app.showToast("Format alamat tidak dikenali: \(clip)")
+            return
+        }
+        var updated = printerConfig
+        switch parsed.mode {
+        case .funnel:
+            updated.funnelUrl = parsed.hostOrUrl
+            updated.mode = .funnel
+        case .tailscale:
+            updated.tailscaleIp = parsed.hostOrUrl
+            updated.port = parsed.port
+            updated.mode = .tailscale
+        case .lan:
+            updated.lanIp = parsed.hostOrUrl
+            updated.port = parsed.port
+            updated.mode = .lan
+        case .auto:
+            break
+        }
+        updated.save()
+        printerConfig = updated
+        printerStatusText = "Alamat \(parsed.mode.label) terpasang: \(parsed.hostOrUrl)"
+        printerStatusOk = true
+        app.showToast("Alamat printer (\(parsed.mode.label)) tersimpan!")
+        Task { await quickTestPrinter() }
+    }
+
+    private func quickTestPrinter() async {
+        isTestingPrinter = true
+        defer { isTestingPrinter = false }
+        let candidates = printerConfig.candidateBaseUrls()
+        guard !candidates.isEmpty else {
+            printerStatusOk = false
+            printerStatusText = "Alamat server printer belum diatur"
+            return
+        }
+        for c in candidates {
+            let probe = await SiapPrinterApiClient.shared.probeWithLatency(baseUrl: c.url)
+            if probe.ok {
+                printerStatusOk = true
+                printerStatusText = "Terhubung via \(c.label) • \(probe.message)"
+                return
+            }
+        }
+        printerStatusOk = false
+        printerStatusText = "Tidak dapat menjangkau server printer — periksa jaringan/PC"
     }
 
     private func runDiagnostics() async {
@@ -7045,7 +9037,7 @@ struct UpdatePromptSheet: View {
     }
 }
 
-// MARK: - Authentic Android Redist Sheet (Daftar Redist + Ajukan Redist)
+// MARK: - V2 Redist Sheet (Daftar Redist + Pinned Aju Dock + Preselection)
 
 struct RedistSheetView: View {
     @EnvironmentObject var app: AppState
@@ -7072,90 +9064,95 @@ struct RedistSheetView: View {
     @State private var formError: String?
 
     var body: some View {
-        NavigationView {
-            VStack(spacing: 0) {
-                // Mode Switcher Pill (Riwayat Redist | Ajukan Redist)
-                HStack(spacing: 8) {
-                    Button {
-                        showForm = false
-                    } label: {
-                        Text("Riwayat Redist (\(app.redistHistory.count))")
-                            .font(.system(size: 13, weight: .bold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(!showForm ? SiapColors.brandAmber : colors.surfaceElevated)
-                            .foregroundStyle(!showForm ? Color(hex: 0x0B131D) : colors.textSecondary)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        VStack(spacing: 0) {
+            V2TonalTopBar(
+                title: showForm ? "Aju Permohonan Redist" : "Daftar Redistribusi",
+                subtitle: showForm ? "Lengkapi detail permohonan" : "\(app.redistHistory.count) riwayat permohonan",
+                colors: colors,
+                onBack: {
+                    if showForm {
+                        withAnimation(.easeInOut(duration: 0.18)) { showForm = false }
+                    } else {
+                        dismiss()
                     }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        showForm = true
-                        Task { await loadSchema() }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "plus.circle.fill")
-                            Text("Ajukan Redist")
-                        }
-                        .font(.system(size: 13, weight: .bold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(showForm ? SiapColors.brandAmber : colors.surfaceElevated)
-                        .foregroundStyle(showForm ? Color(hex: 0x0B131D) : colors.textSecondary)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(colors.surface)
-
-                if showForm {
-                    redistFormContent
-                } else {
-                    redistHistoryContent
-                }
-            }
-            .background(colors.backdrop.ignoresSafeArea())
-            .navigationTitle("Redistribusi (Redist)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Tutup") { dismiss() }
-                }
-                if !showForm {
-                    ToolbarItem(placement: .primaryAction) {
+                },
+                trailing: {
+                    if !showForm {
                         Button {
                             Task { await loadHistory() }
                         } label: {
                             Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundStyle(colors.textPrimary)
+                                .frame(width: 32, height: 32)
+                                .background(colors.surfaceElevated)
+                                .overlay(Circle().stroke(colors.cardBorder, lineWidth: 1))
+                                .clipShape(Circle())
                         }
+                        .buttonStyle(.plain)
                         .disabled(isLoading)
                     }
                 }
-            }
-            .fullScreenCover(isPresented: $showCameraPicker) {
-                ZStack {
-                    Color.black.ignoresSafeArea()
-                    ImagePicker(sourceType: .camera) { img in pickedImage = img }
-                        .ignoresSafeArea()
+            )
+
+            if showForm {
+                redistFormContent
+            } else {
+                redistHistoryContent
+
+                // V2 Pinned Bottom Action Dock
+                VStack(spacing: 0) {
+                    Divider().overlay(colors.divider)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) { showForm = true }
+                        Task { await loadSchema() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 15, weight: .bold))
+                            Text("Aju Permohonan Redist")
+                                .font(.system(size: 14, weight: .heavy))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                        .background(colors.primaryAction)
+                        .foregroundStyle(colors.onPrimaryAction)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(colors.surface)
                 }
             }
-            .sheet(isPresented: $showGalleryPicker) {
-                ImagePicker(sourceType: .photoLibrary) { img in pickedImage = img }
+        }
+        .background(colors.backdrop.ignoresSafeArea())
+        .fullScreenCover(isPresented: $showCameraPicker) {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                ImagePicker(sourceType: .camera) { img in pickedImage = img }
+                    .ignoresSafeArea()
             }
-            .task {
-                if app.redistHistory.isEmpty {
-                    await loadHistory()
-                }
-                await loadSchema()
+        }
+        .sheet(isPresented: $showGalleryPicker) {
+            ImagePicker(sourceType: .photoLibrary) { img in pickedImage = img }
+        }
+        .task {
+            if let pre = app.preselectedRedistPib {
+                kodeTiket = pre.kodeTiket
+                showForm = true
+                app.preselectedRedistPib = nil
             }
+            if app.redistHistory.isEmpty {
+                await loadHistory()
+            }
+            await loadSchema()
         }
     }
 
     private var redistHistoryContent: some View {
         ScrollView {
-            LazyVStack(spacing: 10) {
+            LazyVStack(spacing: 9) {
                 if isLoading {
                     ProgressView("Memuat riwayat Redist...")
                         .padding(.top, 40)
@@ -7181,44 +9178,50 @@ struct RedistSheetView: View {
                         Text("Belum ada riwayat permohonan Redist")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(colors.textSecondary)
-                        SiapFilledButton("Ajukan Redist Baru", icon: "plus.circle.fill", bg: SiapColors.brandAmber, fg: Color(hex: 0x0B131D)) {
-                            showForm = true
-                        }
-                        .frame(maxWidth: 220)
                     }
-                    .padding(.top, 50)
+                    .padding(.top, 56)
                 } else {
                     ForEach(app.redistHistory) { item in
-                        VStack(alignment: .leading, spacing: 7) {
-                            HStack {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .center) {
                                 Text("PIB \(item.noPib.isEmpty ? "-" : item.noPib)")
-                                    .font(.system(size: 15, weight: .heavy, design: .rounded))
+                                    .font(.system(size: 14.5, weight: .heavy, design: .rounded))
                                     .foregroundStyle(colors.textPrimary)
                                 Spacer()
                                 redistStatusPill(item.status)
                             }
                             if !item.importir.isEmpty && item.importir != "-" {
                                 Text(item.importir)
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundStyle(colors.textSecondary)
                                     .lineLimit(2)
                             }
-                            HStack(spacing: 8) {
-                                if !item.kodeTiket.isEmpty {
-                                    Text("Tiket: \(item.kodeTiket)")
-                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(colors.textHint)
-                                }
-                                if !item.tps.isEmpty && item.tps != "-" {
-                                    Text("• TPS \(item.tps)")
-                                        .font(.system(size: 11, weight: .semibold))
+                            // V2 Compact TPS → Cluster Route Strip
+                            if (!item.tps.isEmpty && item.tps != "-") || !item.cluster.isEmpty {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.triangle.swap")
+                                        .font(.system(size: 10.5, weight: .bold))
                                         .foregroundStyle(colors.secondary)
+                                    Text(item.tps.isEmpty ? "-" : item.tps)
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundStyle(colors.textPrimary)
+                                    Image(systemName: "arrow.right")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(colors.textHint)
+                                    Text(item.cluster.isEmpty ? "-" : item.cluster)
+                                        .font(.system(size: 11.5, weight: .heavy))
+                                        .foregroundStyle(colors.primaryAction)
+                                    Spacer(minLength: 0)
+                                    if !item.kodeTiket.isEmpty {
+                                        Text(item.kodeTiket)
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(colors.textHint)
+                                    }
                                 }
-                                if !item.cluster.isEmpty {
-                                    Text("• \(item.cluster)")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(SiapColors.brandAmber)
-                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(colors.surfaceElevated)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
                             if !item.alasan.isEmpty {
                                 Text("Alasan: \(item.alasan)")
@@ -7231,14 +9234,14 @@ struct RedistSheetView: View {
                                     .foregroundStyle(colors.textHint)
                             }
                         }
-                        .padding(13)
+                        .padding(12)
                         .background(colors.surface)
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                     }
                 }
             }
-            .padding(14)
+            .padding(12)
         }
     }
 
@@ -7480,7 +9483,7 @@ struct RedistSheetView: View {
     }
 }
 
-// MARK: - Authentic Android Hold Sheet (Daftar Hold + Ajukan Hold)
+// MARK: - V2 Hold Sheet (Daftar Hold + Pinned Aju Dock + Expandable Keterangan)
 
 struct HoldSheetView: View {
     @EnvironmentObject var app: AppState
@@ -7512,84 +9515,85 @@ struct HoldSheetView: View {
         return Calendar.current.date(from: comps) ?? Date()
     }()
     @State private var keterangan = ""
+    @State private var isKeteranganExpanded = false
     @State private var isSubmitting = false
     @State private var formError: String?
 
     var body: some View {
-        NavigationView {
-            VStack(spacing: 0) {
-                // Mode Switcher Pill (Riwayat Hold | Ajukan Hold)
-                HStack(spacing: 8) {
-                    Button {
-                        showForm = false
-                    } label: {
-                        Text("Riwayat Hold (\(app.holdHistory.count))")
-                            .font(.system(size: 13, weight: .bold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(!showForm ? SiapColors.brandSky : colors.surfaceElevated)
-                            .foregroundStyle(!showForm ? Color(hex: 0x0B131D) : colors.textSecondary)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        VStack(spacing: 0) {
+            V2TonalTopBar(
+                title: showForm ? "Aju Permohonan Hold" : "Daftar Hold / Izin",
+                subtitle: showForm ? "Lengkapi jadwal & keterangan hold" : "\(app.holdHistory.count) riwayat permohonan",
+                colors: colors,
+                onBack: {
+                    if showForm {
+                        withAnimation(.easeInOut(duration: 0.18)) { showForm = false }
+                    } else {
+                        dismiss()
                     }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        showForm = true
-                        Task { await loadSchema() }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "plus.circle.fill")
-                            Text("Ajukan Hold")
-                        }
-                        .font(.system(size: 13, weight: .bold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(showForm ? SiapColors.brandSky : colors.surfaceElevated)
-                        .foregroundStyle(showForm ? Color(hex: 0x0B131D) : colors.textSecondary)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(colors.surface)
-
-                if showForm {
-                    holdFormContent
-                } else {
-                    holdHistoryContent
-                }
-            }
-            .background(colors.backdrop.ignoresSafeArea())
-            .navigationTitle("Permohonan Hold / Izin")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Tutup") { dismiss() }
-                }
-                if !showForm {
-                    ToolbarItem(placement: .primaryAction) {
+                },
+                trailing: {
+                    if !showForm {
                         Button {
                             Task { await loadHistory() }
                         } label: {
                             Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundStyle(colors.textPrimary)
+                                .frame(width: 32, height: 32)
+                                .background(colors.surfaceElevated)
+                                .overlay(Circle().stroke(colors.cardBorder, lineWidth: 1))
+                                .clipShape(Circle())
                         }
+                        .buttonStyle(.plain)
                         .disabled(isLoading)
                     }
                 }
-            }
-            .task {
-                if app.holdHistory.isEmpty {
-                    await loadHistory()
+            )
+
+            if showForm {
+                holdFormContent
+            } else {
+                holdHistoryContent
+
+                // V2 Pinned Bottom Action Dock
+                VStack(spacing: 0) {
+                    Divider().overlay(colors.divider)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) { showForm = true }
+                        Task { await loadSchema() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 15, weight: .bold))
+                            Text("Aju Permohonan Hold")
+                                .font(.system(size: 14, weight: .heavy))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                        .background(SiapColors.brandAmber)
+                        .foregroundStyle(Color(hex: 0x0B131D))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(colors.surface)
                 }
-                await loadSchema()
             }
+        }
+        .background(colors.backdrop.ignoresSafeArea())
+        .task {
+            if app.holdHistory.isEmpty {
+                await loadHistory()
+            }
+            await loadSchema()
         }
     }
 
     private var holdHistoryContent: some View {
         ScrollView {
-            LazyVStack(spacing: 10) {
+            LazyVStack(spacing: 9) {
                 if isLoading {
                     ProgressView("Memuat riwayat Hold...")
                         .padding(.top, 40)
@@ -7615,18 +9619,14 @@ struct HoldSheetView: View {
                         Text("Belum ada riwayat permohonan Hold")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(colors.textSecondary)
-                        SiapFilledButton("Ajukan Hold Baru", icon: "plus.circle.fill", bg: SiapColors.brandSky, fg: Color(hex: 0x0B131D)) {
-                            showForm = true
-                        }
-                        .frame(maxWidth: 220)
                     }
-                    .padding(.top, 50)
+                    .padding(.top, 56)
                 } else {
                     ForEach(app.holdHistory) { item in
-                        VStack(alignment: .leading, spacing: 7) {
+                        VStack(alignment: .leading, spacing: 6) {
                             HStack {
                                 Text(item.alasan.isEmpty ? "Permohonan Hold" : item.alasan)
-                                    .font(.system(size: 14.5, weight: .bold))
+                                    .font(.system(size: 14, weight: .bold))
                                     .foregroundStyle(colors.textPrimary)
                                     .lineLimit(2)
                                 Spacer()
@@ -7636,7 +9636,7 @@ struct HoldSheetView: View {
                                 if !item.cluster.isEmpty {
                                     Text("Cluster \(item.cluster)")
                                         .font(.system(size: 11.5, weight: .bold))
-                                        .foregroundStyle(SiapColors.brandSky)
+                                        .foregroundStyle(colors.primaryAction)
                                 }
                                 if !item.tanggalPengajuan.isEmpty {
                                     Text("• \(item.tanggalPengajuan)")
@@ -7653,14 +9653,14 @@ struct HoldSheetView: View {
                                     .foregroundStyle(colors.textSecondary)
                             }
                         }
-                        .padding(13)
+                        .padding(12)
                         .background(colors.surface)
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                     }
                 }
             }
-            .padding(14)
+            .padding(12)
         }
     }
 
@@ -7752,11 +9752,32 @@ struct HoldSheetView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Keterangan *")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(colors.textPrimary)
+                    HStack {
+                        Text("Keterangan *")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(colors.textPrimary)
+                        Spacer()
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                isKeteranganExpanded.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: isKeteranganExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text(isKeteranganExpanded ? "Tinggi Standar" : "Perluas Kotak")
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(colors.primaryContainer)
+                            .foregroundStyle(colors.onPrimaryContainer)
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                     TextEditor(text: $keterangan)
-                        .frame(minHeight: 90)
+                        .frame(minHeight: isKeteranganExpanded ? 210 : 90)
                         .padding(6)
                         .background(colors.surface)
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))

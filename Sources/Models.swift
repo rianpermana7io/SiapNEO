@@ -155,9 +155,9 @@ struct PibDocument: Identifiable, Hashable, Codable {
         )
     }
 
-    /// Exact port of Android PibDocument.isReadOnlyActionsHidden()
+    /// Exact port of Android v2.0.0 PibDocument.isReadOnlyActionsHidden()
     var isReadOnlyActionsHidden: Bool {
-        isBap || isSelesaiPeriksa || SiapBapStatusHelper.isLockedInspectionStatus(status)
+        isSudahBap || isSelesaiPeriksa || SiapBapStatusHelper.isLockedInspectionStatus(status)
     }
 
     var isSudahBapOrSelesai: Bool {
@@ -275,7 +275,7 @@ struct AssignedIpItem: Identifiable, Hashable {
             importir: importir,
             kodeTps: tps,
             jenisKontainer: jenisKontainer,
-            ipCeisa: waktuIp,
+            ipCeisa: SiapV2BerandaFilter.cleanServerField(waktuIp, default: ""),
             namaPfpd: namaPfpd,
             noHpPfpd: hpPfpd,
             atensi: atensi,
@@ -454,6 +454,14 @@ struct PendokDocumentAttachment: Identifiable, Hashable {
     let namaDokumen: String
     let fileUrl: String
     let tglUpload: String
+}
+
+struct PendokHistoryEntry: Identifiable, Hashable {
+    var id: String { "\(waktu)_\(status)_\(petugas)" }
+    let waktu: String
+    let status: String
+    let petugas: String
+    let keterangan: String
 }
 
 // MARK: - TPS Monitoring Models (1:1 Port of Android GrahaMonitorItem, NpctMonitorItem, TpslMonitorItem, TpsMonitorSnapshot)
