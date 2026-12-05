@@ -7,7 +7,7 @@ import UIKit
 
 // MARK: - 1. Custom MapKit Annotation & Pin Views
 
-private final class PortMapItemAnnotation: NSObject, MKAnnotation {
+final class PortMapItemAnnotation: NSObject, MKAnnotation {
     let candidate: MapTapCandidate
     let coordinate: CLLocationCoordinate2D
     let title: String?
@@ -33,7 +33,7 @@ private final class PortMapItemAnnotation: NSObject, MKAnnotation {
     }
 }
 
-private final class SurfaceGridAnnotation: NSObject, MKAnnotation {
+final class SurfaceGridAnnotation: NSObject, MKAnnotation {
     enum Kind {
         case wind(speedKmh: Double, dirDeg: Double)
         case temp(tempC: Double)
@@ -48,7 +48,7 @@ private final class SurfaceGridAnnotation: NSObject, MKAnnotation {
     }
 }
 
-private final class CustomTileOverlay: MKTileOverlay {
+final class CustomTileOverlay: MKTileOverlay {
     let overlayTag: String
     init(urlTemplate: String, tag: String) {
         self.overlayTag = tag
