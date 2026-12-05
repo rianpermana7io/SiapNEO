@@ -8,6 +8,7 @@ struct PibRincianDropdownPanel: View {
     let containerCount: Int
     let colors: SiapColors
     let onCopyTicket: () -> Void
+    var onOpenTpsMap: ((String) -> Void)? = nil
 
     private var cleanTicket: String {
         SiapV2BerandaFilter.cleanServerField(pib.kodeTiket, default: "")
@@ -27,7 +28,38 @@ struct PibRincianDropdownPanel: View {
                     metaRow("No. / Tanggal PIB", "\(pib.noPib) / \(pib.tglPibFormatted)", bold: true)
                     metaRow("Jenis", pib.cleanedContainerType.isEmpty ? (pib.isLclDefault ? "LCL" : "FCL") : pib.cleanedContainerType)
                     metaRow("Importir", pib.importir, bold: true)
-                    metaRow("Lokasi TPS", pib.tpsCardText)
+                    HStack(alignment: .center, spacing: 6) {
+                        Text("Lokasi TPS")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(colors.inkMuted)
+                            .frame(width: 124, alignment: .leading)
+                        Text(":")
+                            .font(.system(size: 12))
+                            .foregroundStyle(colors.inkMuted)
+                        Text(pib.tpsCardText)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(colors.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let onOpenTpsMap, pib.tpsCardText != "-" {
+                            Button {
+                                onOpenTpsMap(pib.tpsCardText)
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "map.fill")
+                                        .font(.system(size: 10, weight: .bold))
+                                    Text("Peta")
+                                        .font(.system(size: 10.5, weight: .heavy))
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(colors.accentContainer)
+                                .foregroundStyle(colors.onAccentContainer)
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                     metaRow("Waktu IP", SiapV2BerandaFilter.cleanServerField(pib.ipCeisa), bold: true, accent: true)
                     metaRow("Nama PFPD", pib.pfpdCardText)
                     metaRow("Atensi PFPD", pib.hasAtensi ? pib.atensi : "-")

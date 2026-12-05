@@ -54,7 +54,8 @@ struct SplashGateView: View {
 
                 Spacer()
 
-                Text("KPU Bea dan Cukai Tipe A Tanjung Priok  •  v2.0.0")
+                let verStr = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.1.1"
+                Text("KPU Bea dan Cukai Tipe A Tanjung Priok  •  v\(verStr)")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(colors.headerOnBrandMuted.opacity(0.9))
                     .padding(.bottom, 26)
@@ -635,7 +636,8 @@ struct AboutSiapNeoV2Sheet: View {
         ("PEMERIKSAAN", "Beranda PIB • Daftar IP • Instruksi Lorong • Foto Offline • TTD PJ"),
         ("DOKUMEN & BAP", "Buat & Cetak BAP • PDF PIB / INV-PL / B/L • Browse PIB"),
         ("PELAPORAN", "Aju Barcon • Kendala & Temuan • Redist • Hold"),
-        ("PANTAUAN & ALAT", "TPS Graha / NPCT / TPSL • Printer Kantor • Template WA • Notifikasi")
+        ("PETA PELABUHAN & CUACA", "26 TPS & 5 Posko • Rute & Google Maps • Traffic • Radar Hujan +2 Jam • BMKG Maritim • 2.925 CCTV • AQI 3 Sumber"),
+        ("PANTAUAN & TIPOGRAFI", "TPS Graha / NPCT / TPSL • 7 Font Offline • Printer Kantor • Template WA • Notifikasi")
     ]
 
     var body: some View {
@@ -681,7 +683,8 @@ struct AboutSiapNeoV2Sheet: View {
                             .font(.system(size: 24, weight: .heavy, design: .rounded))
                             .foregroundStyle(.white)
 
-                        Text("Versi 2.0.0  •  iOS Native")
+                        let verStr = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.1.1"
+                        Text("Versi \(verStr)  •  iOS Native")
                             .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(colors.headerOnBrandAccent)
                             .padding(.horizontal, 12)
@@ -705,7 +708,7 @@ struct AboutSiapNeoV2Sheet: View {
                                     .tracking(0.6)
                                     .foregroundStyle(colors.headerOnBrandAccent)
                                 Spacer()
-                                Text("4 Modul")
+                                Text("5 Modul")
                                     .font(.system(size: 11, weight: .bold))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 8)
@@ -757,73 +760,203 @@ struct AboutSiapNeoV2Sheet: View {
     }
 }
 
-// MARK: - 5. WhatsNewV2Sheet (Exact Port of Android v2.0.0 WhatsNewDialogKt)
+// MARK: - 5. WhatsNewV2Sheet (Exact 5-Scene Port of Android v2.1.1 WhatsNewDialogKt)
+
+struct WhatsNewSceneCard: Identifiable {
+    let id: String
+    let badge: String
+    let title: String
+    let icon: String
+    let accentHex: UInt32
+    let highlights: [String]
+    let bullets: [String]
+    let actionLabel: String?
+    let actionKind: String?
+}
 
 struct WhatsNewV2Sheet: View {
     @Environment(\.dismiss) private var dismiss
     let colors: SiapColors
+    var onOpenPortMap: (() -> Void)? = nil
+    var onOpenFontSettings: (() -> Void)? = nil
 
-    private let sections: [(title: String, icon: String, items: [String])] = [
-        ("Tampilan & Navigasi v2", "paintbrush.fill", [
-            "Antarmuka Modern Tonal v2 & Tema Terang/Gelap",
-            "Navigasi 6 Tab Instan (Beranda, Daftar IP, Browse, Graha, NPCT, TPSL) & Ketuk 2× Ubah Mode",
-            "Beranda Grid 2 Kolom & Daftar Ringkas dengan menu tekan lama",
-            "Daftar IP Mode Luas/Sempit & Laci Geser Kiri cepat"
-        ]),
-        ("Pemeriksaan, Foto & Dokumen", "camera.fill", [
-            "Galeri Foto Pure Grid 3–5 Kolom, Filter Online/Offline & Multi-Pilih Simpan ke Galeri",
-            "Slot Foto Kontainer 2×3 (5 Foto Wajib + Keterangan Inline) & Draft Otomatis",
-            "Header Rincian PIB/Kontainer Ringkas & Salin Nomor Tiket",
-            "Browse PIB Cepat (Chip PIB + Rincian Sheet) & Cari Cepat di Dalam PDF (Highlight Oranye + Bingkai Hijau)"
-        ]),
-        ("Formulir, TPS & Alat Kerja", "wrench.and.screwdriver.fill", [
-            "Form Barcon & Kendala/Temuan Swiss-Grid Native, Redist & Hold v2",
-            "Monitoring Graha, NPCT & TPSL 3-Kolom Swiss lebih cepat",
-            "Template WhatsApp Full-Screen + Toolbar Format + Pratinjau Bubble",
-            "Printer Kantor 4 Jalur, Tempel URL Pintar & Monitor Antrean Spooler Live"
-        ])
+    private let scenes: [WhatsNewSceneCard] = [
+        WhatsNewSceneCard(
+            id: "MENU_PETA",
+            badge: "MENU BARU",
+            title: "Menu Baru Peta Pelabuhan",
+            icon: "map.fill",
+            accentHex: 0x0D6469,
+            highlights: ["Header Beranda", "Tombol di Rincian", "Vektor / Satelit / Topo"],
+            bullets: [
+                "Tombol Peta baru tersedia langsung di header atas Beranda.",
+                "Ketuk kode TPS di kartu PIB atau Rincian untuk fokus lokasi (termasuk pengalihan otomatis JICT/KOJA → Graha Segara).",
+                "Mendukung 3 mode peta dasar: Peta Vektor Priok, Satelit Hybrid & Topografi."
+            ],
+            actionLabel: "Buka Peta Pelabuhan",
+            actionKind: "map"
+        ),
+        WhatsNewSceneCard(
+            id: "PETA_TPS_INFO",
+            badge: "PETA PRIOK",
+            title: "26 TPS, 5 Posko & Buka Google Maps",
+            icon: "mappin.and.ellipse",
+            accentHex: 0x153243,
+            highlights: ["Pin TPS & Posko", "Kartu Info TPS", "Mobil / Motor"],
+            bullets: [
+                "Pin kapsul 26 TPS & pin lingkaran 5 Posko anti-tumpuk lengkap picker pin bertumpuk.",
+                "Cari TPS cepat berdasarkan kode, gudang, klaster (UTAMA/TPSL/TPP) atau alias.",
+                "Pilih asal Posko/GPS & moda Mobil/Motor, hitung rute live lalu buka ke Google Maps atau Apple Maps."
+            ],
+            actionLabel: nil,
+            actionKind: nil
+        ),
+        WhatsNewSceneCard(
+            id: "PETA_TRAFFIC_CUACA",
+            badge: "CUACA & MACET",
+            title: "Traffic Live, Radar Hujan & Cuaca Maritim",
+            icon: "cloud.sun.rain.fill",
+            accentHex: 0x0284C7,
+            highlights: ["Traffic Live", "Radar +2 Jam", "BMKG & Rob"],
+            bullets: [
+                "Garis kemacetan live jalur pelabuhan, tol & jalan arteri.",
+                "Timeline radar hujan +2 jam dengan animasi Play/Pause, arah angin, radar suhu & tutupan awan.",
+                "Prakiraan Priok / Lokasi Saya lengkap cuaca maritim gelombang & peringatan dini BMKG."
+            ],
+            actionLabel: nil,
+            actionKind: nil
+        ),
+        WhatsNewSceneCard(
+            id: "PETA_CCTV_AQI",
+            badge: "CCTV & AQI",
+            title: "2.925 CCTV Publik & Kualitas Udara",
+            icon: "video.fill",
+            accentHex: 0x15803D,
+            highlights: ["Drawer CCTV", "Favorit & Cek Aktif", "AQI 3 Sumber"],
+            bullets: [
+                "2.925 CCTV (Arteri HLS, Jalan Tol, Pintu Air SDA, Portal Web) dengan filter multi-checkbox, wilayah, favorit & cek aktif.",
+                "Ketuk item kamera untuk buka siaran live langsung — hemat kuota & baterai.",
+                "Pantau AQI/ISPU 3 sumber (AQICN, Open-Meteo, WALHI DKI / Permen LHK 14/2020) di 18 titik Jabodetabek."
+            ],
+            actionLabel: nil,
+            actionKind: nil
+        ),
+        WhatsNewSceneCard(
+            id: "PENGATURAN_FONT",
+            badge: "TAMPILAN",
+            title: "Pengaturan 7 Font Offline, Ketebalan & Ukuran",
+            icon: "textformat.size",
+            accentHex: 0xB45309,
+            highlights: ["7 Font Offline", "Tebal -120..+120", "Ukuran 85–130%"],
+            bullets: [
+                "Buka lewat Pengaturan → Tampilan → Pengaturan Font.",
+                "7 font offline (IBM Plex Sans, Newsreader, Plus Jakarta Sans, Roboto, Nunito, Roboto Condensed, Public Sans).",
+                "Pratinjau kartu PIB riil tetap tampil di atas (freeze) saat menyetel ketebalan & ukuran."
+            ],
+            actionLabel: "Buka Pengaturan Font",
+            actionKind: "font"
+        )
     ]
 
     var body: some View {
         VStack(spacing: 0) {
             V2TonalTopBar(
-                title: "Peningkatan SIAP NEO",
-                subtitle: "v2.0.0 • Peningkatan dari versi 1.19.x",
+                title: "✨ Pembaruan Versi Ini",
+                subtitle: "v2.1.1 • Peta Pelabuhan & Tipografi v2.1",
                 colors: colors,
                 onBack: { dismiss() },
                 backIcon: "xmark"
             )
 
             ScrollView {
-                VStack(spacing: 12) {
-                    ForEach(sections, id: \.title) { sec in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 7) {
-                                Image(systemName: sec.icon)
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundStyle(colors.secondary)
-                                Text(sec.title)
+                VStack(spacing: 13) {
+                    ForEach(scenes) { card in
+                        VStack(alignment: .leading, spacing: 9) {
+                            HStack(spacing: 8) {
+                                Image(systemName: card.icon)
                                     .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(colors.ink)
+                                    .foregroundStyle(.white)
+                                    .frame(width: 32, height: 32)
+                                    .background(Color(hex: card.accentHex))
+                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(card.badge)
+                                        .font(.system(size: 9.5, weight: .heavy))
+                                        .tracking(0.6)
+                                        .foregroundStyle(Color(hex: card.accentHex))
+                                    Text(card.title)
+                                        .font(.system(size: 14.5, weight: .heavy))
+                                        .foregroundStyle(colors.ink)
+                                }
+                                Spacer(minLength: 0)
                             }
-                            ForEach(sec.items, id: \.self) { item in
-                                HStack(alignment: .top, spacing: 8) {
-                                    Circle()
-                                        .fill(colors.secondary)
-                                        .frame(width: 5, height: 5)
-                                        .padding(.top, 6)
-                                    Text(item)
-                                        .font(.system(size: 12.5))
-                                        .foregroundStyle(colors.inkMuted)
-                                        .fixedSize(horizontal: false, vertical: true)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(card.highlights, id: \.self) { chip in
+                                        Text(chip)
+                                            .font(.system(size: 10.5, weight: .bold))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3.5)
+                                            .background(colors.accentContainer)
+                                            .foregroundStyle(colors.onAccentContainer)
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                            }
+
+                            VStack(alignment: .leading, spacing: 5) {
+                                ForEach(card.bullets, id: \.self) { b in
+                                    HStack(alignment: .top, spacing: 7) {
+                                        Circle()
+                                            .fill(Color(hex: card.accentHex))
+                                            .frame(width: 5, height: 5)
+                                            .padding(.top, 6)
+                                        Text(b)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(colors.inkMuted)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+
+                            if let actLabel = card.actionLabel, let kind = card.actionKind {
+                                if kind == "map", let cb = onOpenPortMap {
+                                    Button(action: cb) {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "map.fill").font(.system(size: 11.5, weight: .bold))
+                                            Text(actLabel).font(.system(size: 12, weight: .bold))
+                                        }
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(colors.secondary)
+                                        .foregroundStyle(colors.onSecondary)
+                                        .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                } else if kind == "font", let cb = onOpenFontSettings {
+                                    Button(action: cb) {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "textformat.size").font(.system(size: 11.5, weight: .bold))
+                                            Text(actLabel).font(.system(size: 12, weight: .bold))
+                                        }
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(colors.primary)
+                                        .foregroundStyle(colors.onPrimary)
+                                        .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(colors.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.border, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(colors.cardOuterBorder, lineWidth: 1))
+                        .shadow(color: colors.cardShadowColor.opacity(colors.isDark ? 0.2 : 0.08), radius: 5, y: 2)
                     }
                 }
                 .padding(14)

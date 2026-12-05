@@ -54,6 +54,10 @@ final class AppState: ObservableObject {
     @Published var showManualSheet = false
     @Published var showRedistSheet = false
     @Published var showHoldSheet = false
+    @Published var showPortMap = false
+    @Published var portMapFocusTpsCode: String?
+    @Published var showFontSettingsDirect = false
+    @Published var showAutoWhatsNewSheet = false
     @Published var preselectedRedistPib: PibDocument?
     @Published var redistHistory: [RedistHistoryItem] = []
     @Published var holdHistory: [HoldHistoryItem] = []
@@ -141,9 +145,9 @@ final class AppState: ObservableObject {
         }
 
         let prevBuild = UserDefaults.standard.integer(forKey: lastRunBuildKey)
-        let nowBuild = Int((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "223") ?? 223
+        let nowBuild = Int((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "238") ?? 238
         if prevBuild > 0 && nowBuild > prevBuild {
-            let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.0"
+            let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.1.1"
             self.toastMessage = "SIAP NEO berhasil diperbarui ke v\(ver)!"
         }
         UserDefaults.standard.set(nowBuild, forKey: lastRunBuildKey)
@@ -162,6 +166,22 @@ final class AppState: ObservableObject {
             guard let map = note.object as? [String: String], !map.isEmpty else { return }
             Task { @MainActor [weak self] in
                 self?.applyLateNpctImporters(map)
+            }
+        }
+    }
+
+    func openPortMap(focusTps: String? = nil) {
+        let clean = focusTps?.trimmingCharacters(in: .whitespacesAndNewlines)
+        portMapFocusTpsCode = (clean?.isEmpty == false && clean != "-") ? clean : nil
+        showPortMap = true
+    }
+
+    func triggerWhatsNewIfNeeded() {
+        let key = "siapneo_v211_whats_new_shown"
+        if !UserDefaults.standard.bool(forKey: key) {
+            UserDefaults.standard.set(true, forKey: key)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                self?.showAutoWhatsNewSheet = true
             }
         }
     }
@@ -1807,10 +1827,26 @@ struct PibCompactListCardView: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(colors.inkMuted)
                     Spacer()
-                    Text(doc.tpsCardText)
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundStyle(colors.secondary)
-                        .lineLimit(1)
+                    if doc.tpsCardText != "-" {
+                        Button {
+                            app.openPortMap(focusTps: doc.kodeTps)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "mappin.and.ellipse")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                Text(doc.tpsCardText)
+                                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(colors.accentContainer)
+                            .foregroundStyle(colors.onAccentContainer)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Buka lokasi TPS \(doc.tpsCardText) di peta")
+                    }
                 }
 
                 // Row 2: Importir (1 line)
@@ -1900,7 +1936,8 @@ struct PibCompactListCardView: View {
         }
         .background(colors.surface)
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(colors.border, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(colors.cardOuterBorder, lineWidth: 1))
+        .shadow(color: colors.cardShadowColor.opacity(colors.isDark ? 0.22 : 0.08), radius: 4, y: 2)
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
         .contextMenu {
@@ -2040,23 +2077,34 @@ struct PibGridCardView: View {
                         Spacer(minLength: 4)
 
                         if !doc.kodeTps.isEmpty && doc.kodeTps != "-" {
-                            VStack(spacing: 1) {
-                                Text("TPS")
-                                    .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(colors.textHint)
-                                Text(doc.kodeTps)
-                                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                                    .foregroundStyle(colors.textPrimary)
-                                    .lineLimit(1)
+                            Button {
+                                app.openPortMap(focusTps: doc.kodeTps)
+                            } label: {
+                                VStack(spacing: 1) {
+                                    HStack(spacing: 2) {
+                                        Image(systemName: "mappin.and.ellipse")
+                                            .font(.system(size: 7.5, weight: .bold))
+                                            .foregroundStyle(colors.secondary)
+                                        Text("TPS")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .foregroundStyle(colors.textHint)
+                                    }
+                                    Text(doc.kodeTps)
+                                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                                        .foregroundStyle(colors.secondary)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(colors.isDark ? Color(hex: 0x172433) : colors.accentContainer.opacity(0.6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(colors.secondary.opacity(0.45), lineWidth: 0.9)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(colors.isDark ? Color(hex: 0x172433) : colors.surfaceElevated)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .stroke(colors.cardBorder, lineWidth: 0.8)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Buka lokasi TPS \(doc.kodeTps) di peta")
                         }
                     }
 
@@ -2106,9 +2154,10 @@ struct PibGridCardView: View {
             .background(colors.surface)
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(colors.cardBorder, lineWidth: 1)
+                    .stroke(colors.cardOuterBorder, lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: colors.cardShadowColor.opacity(colors.isDark ? 0.22 : 0.08), radius: 4, y: 2)
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -4772,7 +4821,7 @@ struct DokapViewerPanel: View {
     @State private var showZoomDialog = false
     @State private var zoomInput = ""
 
-    private let zoomPresets = [100, 125, 150, 200, 300, 400]
+    private let zoomPresets = [100, 125, 150, 200, 300, 400, 500]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -7910,6 +7959,7 @@ struct UserTabView: View {
         case storage
         case about
         case whatsNew
+        case fontSettings
         var id: String { rawValue }
     }
 
@@ -7918,6 +7968,7 @@ struct UserTabView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var uiPrefs = SiapV2UiPrefs.shared
     @ObservedObject private var offlineStore = OfflinePhotoStore.shared
+    @ObservedObject private var fontStore = SiapFontStore.shared
     let colors: SiapColors
 
     @State private var isTestingDiag = false
@@ -8028,7 +8079,23 @@ struct UserTabView: View {
             AboutSiapNeoV2Sheet(colors: colors)
                 .preferredColorScheme(app.themeMode.preferredColorScheme)
         case .whatsNew:
-            WhatsNewV2Sheet(colors: colors)
+            WhatsNewV2Sheet(
+                colors: colors,
+                onOpenPortMap: {
+                    activeUserSheet = nil
+                    dismiss()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
+                        app.openPortMap(focusTps: nil)
+                    }
+                },
+                onOpenFontSettings: {
+                    activeUserSheet = .fontSettings
+                }
+            )
+            .preferredColorScheme(app.themeMode.preferredColorScheme)
+        case .fontSettings:
+            FontSettingsScreenView(colors: colors)
+                .environmentObject(app)
                 .preferredColorScheme(app.themeMode.preferredColorScheme)
         }
     }
@@ -8145,10 +8212,51 @@ struct UserTabView: View {
                     }
                 }
             }
+
+            Divider().overlay(colors.cardInnerDivider)
+
+            // V2.1.1 Pengaturan Font Aplikasi (7 Font Offline, Ketebalan, Ukuran & Pratinjau Beku)
+            Button {
+                activeUserSheet = .fontSettings
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "textformat.size")
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundStyle(colors.onAccentContainer)
+                        .frame(width: 32, height: 32)
+                        .background(colors.accentContainer)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Pengaturan Font")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundStyle(colors.textPrimary)
+                            Text("BARU")
+                                .font(.system(size: 9, weight: .heavy))
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(colors.secondary)
+                                .foregroundStyle(colors.onSecondary)
+                                .clipShape(Capsule())
+                        }
+                        Text(fontStore.settings.summaryLabel)
+                            .font(.system(size: 11))
+                            .foregroundStyle(colors.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(colors.textHint)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
         .padding(13)
         .background(colors.surface)
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardBorder, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(colors.cardOuterBorder, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 

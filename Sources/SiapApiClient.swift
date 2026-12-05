@@ -73,6 +73,8 @@ enum SiapCrypto {
 }
 
 final class PermissiveTLSDelegate: NSObject, URLSessionDelegate {
+    static let shared = PermissiveTLSDelegate()
+
     func urlSession(
         _ session: URLSession,
         didReceive challenge: URLAuthenticationChallenge,

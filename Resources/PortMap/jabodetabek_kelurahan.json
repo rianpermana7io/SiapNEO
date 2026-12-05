@@ -1,0 +1,410 @@
+[
+  {
+    "name": "Jakarta",
+    "lat": -6.1754,
+    "lon": 106.8272,
+    "tier": 1
+  },
+  {
+    "name": "Tangerang",
+    "lat": -6.1783,
+    "lon": 106.6319,
+    "tier": 1
+  },
+  {
+    "name": "Tigaraksa",
+    "lat": -6.261,
+    "lon": 106.48,
+    "tier": 1
+  },
+  {
+    "name": "Tangerang Selatan",
+    "lat": -6.2886,
+    "lon": 106.7179,
+    "tier": 1
+  },
+  {
+    "name": "Bekasi",
+    "lat": -6.2383,
+    "lon": 106.9756,
+    "tier": 1
+  },
+  {
+    "name": "Cikarang",
+    "lat": -6.2848,
+    "lon": 107.152,
+    "tier": 1
+  },
+  {
+    "name": "Karawang",
+    "lat": -6.3227,
+    "lon": 107.3376,
+    "tier": 1
+  },
+  {
+    "name": "Depok",
+    "lat": -6.4025,
+    "lon": 106.7942,
+    "tier": 1
+  },
+  {
+    "name": "Cibinong",
+    "lat": -6.4816,
+    "lon": 106.854,
+    "tier": 1
+  },
+  {
+    "name": "Bogor",
+    "lat": -6.5971,
+    "lon": 106.806,
+    "tier": 1
+  },
+  {
+    "name": "Tanjung Priok",
+    "lat": -6.1205,
+    "lon": 106.8795,
+    "tier": 2
+  },
+  {
+    "name": "Koja",
+    "lat": -6.1225,
+    "lon": 106.9065,
+    "tier": 2
+  },
+  {
+    "name": "Cilincing",
+    "lat": -6.119,
+    "lon": 106.942,
+    "tier": 2
+  },
+  {
+    "name": "Kelapa Gading",
+    "lat": -6.1605,
+    "lon": 106.9055,
+    "tier": 2
+  },
+  {
+    "name": "Pademangan",
+    "lat": -6.1355,
+    "lon": 106.842,
+    "tier": 2
+  },
+  {
+    "name": "Penjaringan",
+    "lat": -6.1245,
+    "lon": 106.7865,
+    "tier": 2
+  },
+  {
+    "name": "Kemayoran",
+    "lat": -6.161,
+    "lon": 106.8535,
+    "tier": 2
+  },
+  {
+    "name": "Cakung",
+    "lat": -6.1885,
+    "lon": 106.948,
+    "tier": 2
+  },
+  {
+    "name": "Pulogadung",
+    "lat": -6.192,
+    "lon": 106.898,
+    "tier": 2
+  },
+  {
+    "name": "Cengkareng",
+    "lat": -6.1505,
+    "lon": 106.7345,
+    "tier": 2
+  },
+  {
+    "name": "Grogol Petamburan",
+    "lat": -6.1665,
+    "lon": 106.7895,
+    "tier": 2
+  },
+  {
+    "name": "Gambir",
+    "lat": -6.1725,
+    "lon": 106.8195,
+    "tier": 2
+  },
+  {
+    "name": "Menteng",
+    "lat": -6.195,
+    "lon": 106.837,
+    "tier": 2
+  },
+  {
+    "name": "Jatinegara",
+    "lat": -6.2245,
+    "lon": 106.8755,
+    "tier": 2
+  },
+  {
+    "name": "Kebayoran Baru",
+    "lat": -6.244,
+    "lon": 106.7995,
+    "tier": 2
+  },
+  {
+    "name": "Pasar Minggu",
+    "lat": -6.2885,
+    "lon": 106.8375,
+    "tier": 2
+  },
+  {
+    "name": "Duren Sawit",
+    "lat": -6.2335,
+    "lon": 106.9155,
+    "tier": 2
+  },
+  {
+    "name": "Kramat Jati",
+    "lat": -6.2725,
+    "lon": 106.867,
+    "tier": 2
+  },
+  {
+    "name": "Cipayung",
+    "lat": -6.322,
+    "lon": 106.902,
+    "tier": 2
+  },
+  {
+    "name": "Tarumajaya",
+    "lat": -6.098,
+    "lon": 107.0155,
+    "tier": 2
+  },
+  {
+    "name": "Babelan",
+    "lat": -6.1585,
+    "lon": 107.043,
+    "tier": 2
+  },
+  {
+    "name": "Tambun",
+    "lat": -6.2565,
+    "lon": 107.0585,
+    "tier": 2
+  },
+  {
+    "name": "Cibitung",
+    "lat": -6.265,
+    "lon": 107.0955,
+    "tier": 2
+  },
+  {
+    "name": "Cileungsi",
+    "lat": -6.401,
+    "lon": 106.968,
+    "tier": 2
+  },
+  {
+    "name": "Serpong",
+    "lat": -6.3025,
+    "lon": 106.6655,
+    "tier": 2
+  },
+  {
+    "name": "Cikupa",
+    "lat": -6.2295,
+    "lon": 106.521,
+    "tier": 2
+  },
+  {
+    "name": "Balaraja",
+    "lat": -6.2015,
+    "lon": 106.451,
+    "tier": 2
+  },
+  {
+    "name": "Kel. Tanjung Priok",
+    "lat": -6.1125,
+    "lon": 106.8825,
+    "tier": 3
+  },
+  {
+    "name": "Kebon Bawang",
+    "lat": -6.118,
+    "lon": 106.8905,
+    "tier": 3
+  },
+  {
+    "name": "Sungai Bambu",
+    "lat": -6.1235,
+    "lon": 106.8842,
+    "tier": 3
+  },
+  {
+    "name": "Warakas",
+    "lat": -6.1245,
+    "lon": 106.8748,
+    "tier": 3
+  },
+  {
+    "name": "Papanggo",
+    "lat": -6.1275,
+    "lon": 106.8655,
+    "tier": 3
+  },
+  {
+    "name": "Sunter Agung",
+    "lat": -6.1404,
+    "lon": 106.8669,
+    "tier": 3
+  },
+  {
+    "name": "Sunter Jaya",
+    "lat": -6.1496,
+    "lon": 106.8797,
+    "tier": 3
+  },
+  {
+    "name": "Kel. Koja",
+    "lat": -6.1132,
+    "lon": 106.9062,
+    "tier": 3
+  },
+  {
+    "name": "Lagoa",
+    "lat": -6.1162,
+    "lon": 106.9132,
+    "tier": 3
+  },
+  {
+    "name": "Rawa Badak Utara",
+    "lat": -6.1232,
+    "lon": 106.9012,
+    "tier": 3
+  },
+  {
+    "name": "Rawa Badak Selatan",
+    "lat": -6.1312,
+    "lon": 106.8982,
+    "tier": 3
+  },
+  {
+    "name": "Tugu Utara",
+    "lat": -6.1282,
+    "lon": 106.9132,
+    "tier": 3
+  },
+  {
+    "name": "Tugu Selatan",
+    "lat": -6.1372,
+    "lon": 106.9082,
+    "tier": 3
+  },
+  {
+    "name": "Kalibaru",
+    "lat": -6.1062,
+    "lon": 106.9245,
+    "tier": 3
+  },
+  {
+    "name": "Kel. Cilincing",
+    "lat": -6.1082,
+    "lon": 106.94055,
+    "tier": 3
+  },
+  {
+    "name": "Semper Barat",
+    "lat": -6.1272,
+    "lon": 106.9292,
+    "tier": 3
+  },
+  {
+    "name": "Semper Timur",
+    "lat": -6.1292,
+    "lon": 106.9425,
+    "tier": 3
+  },
+  {
+    "name": "Sukapura",
+    "lat": -6.1476,
+    "lon": 106.9284,
+    "tier": 3
+  },
+  {
+    "name": "Rorotan",
+    "lat": -6.1436,
+    "lon": 106.9602,
+    "tier": 3
+  },
+  {
+    "name": "Marunda",
+    "lat": -6.1066,
+    "lon": 106.9668,
+    "tier": 3
+  },
+  {
+    "name": "Ancol",
+    "lat": -6.12321,
+    "lon": 106.8358,
+    "tier": 3
+  },
+  {
+    "name": "Pademangan Timur",
+    "lat": -6.1406,
+    "lon": 106.8473,
+    "tier": 3
+  },
+  {
+    "name": "Pademangan Barat",
+    "lat": -6.1355,
+    "lon": 106.8342,
+    "tier": 3
+  },
+  {
+    "name": "Kelapa Gading Barat",
+    "lat": -6.157,
+    "lon": 106.8958,
+    "tier": 3
+  },
+  {
+    "name": "Kelapa Gading Timur",
+    "lat": -6.1618,
+    "lon": 106.9095,
+    "tier": 3
+  },
+  {
+    "name": "Pegangsaan Dua",
+    "lat": -6.1645,
+    "lon": 106.9219,
+    "tier": 3
+  },
+  {
+    "name": "Pluit",
+    "lat": -6.1152,
+    "lon": 106.7947,
+    "tier": 3
+  },
+  {
+    "name": "Muara Karang",
+    "lat": -6.1135,
+    "lon": 106.7795,
+    "tier": 3
+  },
+  {
+    "name": "Kapuk Muara",
+    "lat": -6.1255,
+    "lon": 106.7625,
+    "tier": 3
+  },
+  {
+    "name": "Pejagalan",
+    "lat": -6.1365,
+    "lon": 106.7875,
+    "tier": 3
+  },
+  {
+    "name": "Kamal Muara",
+    "lat": -6.1115,
+    "lon": 106.7385,
+    "tier": 3
+  }
+]

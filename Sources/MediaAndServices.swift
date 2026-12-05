@@ -8,6 +8,7 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
     private let manager = CLLocationManager()
     @Published var coordinateText: String = "0.0,0.0"
     @Published var hasLiveFix: Bool = false
+    @Published var lastLocation: CLLocation?
 
     override init() {
         super.init()
@@ -31,6 +32,7 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
         let lon = String(format: "%.6f", loc.coordinate.longitude)
         let next = "\(lat),\(lon)"
         DispatchQueue.main.async {
+            self.lastLocation = loc
             if self.coordinateText != next {
                 self.coordinateText = next
             }

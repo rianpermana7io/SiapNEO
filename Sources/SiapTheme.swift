@@ -110,10 +110,15 @@ struct SiapColors {
     let headerOnBrandMuted: Color
     let headerOnBrandAccent: Color
 
-    // V2 Ink & Borders
+    // V2 Ink & Borders (Updated with v2.1.1 V2ColorTokens card shadow/outerBorder/innerDivider)
     let ink: Color
     let inkMuted: Color
     let border: Color
+    let cardOuterBorder: Color
+    let cardInnerDivider: Color
+    let cardShadowColor: Color
+    let cardShadowInnerRim: Color
+    let daftarIpCardOuterBorder: Color
     let outline: Color
 
     // V2 Actions & Accent Containers
@@ -196,9 +201,9 @@ struct SiapColors {
 
     static let light = SiapColors(
         isDark: false,
-        canvas: Color(hex: 0xEFF3F6),
+        canvas: Color(hex: 0xD0D7E0),
         surface: Color(hex: 0xFFFFFF),
-        surfaceContainer: Color(hex: 0xE3EBF0),
+        surfaceContainer: Color(hex: 0xECF1F6),
         headerSurface: Color(hex: 0xFFFFFF),
         headerOnSurface: Color(hex: 0x0F1B24),
         headerBrandStart: Color(hex: 0x153243),
@@ -209,6 +214,11 @@ struct SiapColors {
         ink: Color(hex: 0x0F1B24),
         inkMuted: Color(hex: 0x3B4B59),
         border: Color(hex: 0xCDD8E0),
+        cardOuterBorder: Color(hex: 0x8292A2),
+        cardInnerDivider: Color(hex: 0xE5EAF0),
+        cardShadowColor: Color(hex: 0x0F172A),
+        cardShadowInnerRim: Color(hex: 0xE2E8F0),
+        daftarIpCardOuterBorder: Color(hex: 0x8292A2),
         outline: Color(hex: 0x566876),
         primary: Color(hex: 0x153243),
         onPrimary: Color(hex: 0xFFFFFF),
@@ -259,10 +269,10 @@ struct SiapColors {
 
     static let dark = SiapColors(
         isDark: true,
-        canvas: Color(hex: 0x0A1118),
-        surface: Color(hex: 0x121E2A),
-        surfaceContainer: Color(hex: 0x1B2C3C),
-        headerSurface: Color(hex: 0x121E2A),
+        canvas: Color(hex: 0x070E16),
+        surface: Color(hex: 0x152433),
+        surfaceContainer: Color(hex: 0x1D3043),
+        headerSurface: Color(hex: 0x152433),
         headerOnSurface: Color(hex: 0xF1F5F9),
         headerBrandStart: Color(hex: 0x0B1622),
         headerBrandEnd: Color(hex: 0x132939),
@@ -271,7 +281,12 @@ struct SiapColors {
         headerOnBrandAccent: Color(hex: 0xFDE68A),
         ink: Color(hex: 0xF1F5F9),
         inkMuted: Color(hex: 0xADC0D3),
-        border: Color(hex: 0x24374A),
+        border: Color(hex: 0x283D52),
+        cardOuterBorder: Color(hex: 0x39536E),
+        cardInnerDivider: Color(hex: 0x24384C),
+        cardShadowColor: Color(hex: 0xCBD5E1),
+        cardShadowInnerRim: Color(hex: 0xE2E8F0),
+        daftarIpCardOuterBorder: Color(hex: 0x4B6B8C),
         outline: Color(hex: 0x8399B0),
         primary: Color(hex: 0x2DD4BF),
         onPrimary: Color(hex: 0x042422),

@@ -8,6 +8,7 @@ final class SiapAppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = SiapNotificationManager.shared
+        SiapFontRegistry.registerAllBundledFontsIfNeeded()
         SiapNotificationManager.shared.registerCategories()
         SiapNotificationManager.shared.registerBackgroundTasks()
         application.setMinimumBackgroundFetchInterval(UIApplication.backgroundFetchIntervalMinimum)
@@ -84,6 +85,7 @@ struct SIAPNeoApp: App {
     @UIApplicationDelegateAdaptor(SiapAppDelegate.self) private var appDelegate
     @StateObject private var appState = AppState()
     @StateObject private var notifManager = SiapNotificationManager.shared
+    @ObservedObject private var fontStore = SiapFontStore.shared
 
     var body: some Scene {
         WindowGroup {
@@ -91,6 +93,7 @@ struct SIAPNeoApp: App {
                 .environmentObject(appState)
                 .environmentObject(notifManager)
                 .preferredColorScheme(appState.themeMode.preferredColorScheme)
+                .applySiapFontSettings(fontStore.settings)
         }
     }
 }
@@ -203,6 +206,9 @@ struct SiapRootContainer: View {
             await notifManager.clearBadge()
             if app.session != nil {
                 coachStore.triggerMigrationStoryIfFirstRun()
+                if !coachStore.showMigrationStory {
+                    app.triggerWhatsNewIfNeeded()
+                }
                 await notifManager.requestPermissionOnLaunchIfNeeded()
                 app.startForegroundDocPolling()
                 notifManager.scheduleBackgroundRefresh()
@@ -287,16 +293,21 @@ struct SiapMainShell: View {
                     PibRincianDropdownPanel(
                         pib: pib,
                         containerCount: app.selectedPibContainerCount,
-                        colors: colors
-                    ) {
-                        let tk = SiapV2BerandaFilter.cleanServerField(pib.kodeTiket, default: "")
-                        if tk.isEmpty {
-                            app.showToast("Nomor Tiket belum tersedia")
-                        } else {
-                            UIPasteboard.general.string = tk
-                            app.showToast("Nomor Tiket disalin: \(tk)")
+                        colors: colors,
+                        onCopyTicket: {
+                            let tk = SiapV2BerandaFilter.cleanServerField(pib.kodeTiket, default: "")
+                            if tk.isEmpty {
+                                app.showToast("Nomor Tiket belum tersedia")
+                            } else {
+                                UIPasteboard.general.string = tk
+                                app.showToast("Nomor Tiket disalin: \(tk)")
+                            }
+                        },
+                        onOpenTpsMap: { kode in
+                            app.isHeaderRincianExpanded = false
+                            app.openPortMap(focusTps: kode)
                         }
-                    }
+                    )
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
@@ -463,6 +474,36 @@ struct SiapMainShell: View {
                 .environmentObject(app)
                 .preferredColorScheme(app.themeMode.preferredColorScheme)
         }
+        .fullScreenCover(isPresented: $app.showPortMap) {
+            PortMapScreenView(initialFocusTpsCode: app.portMapFocusTpsCode, colors: colors)
+                .environmentObject(app)
+                .preferredColorScheme(app.themeMode.preferredColorScheme)
+                .applySiapFontSettings(SiapFontStore.shared.settings)
+        }
+        .fullScreenCover(isPresented: $app.showFontSettingsDirect) {
+            FontSettingsScreenView(colors: colors)
+                .environmentObject(app)
+                .preferredColorScheme(app.themeMode.preferredColorScheme)
+        }
+        .sheet(isPresented: $app.showAutoWhatsNewSheet) {
+            WhatsNewV2Sheet(
+                colors: colors,
+                onOpenPortMap: {
+                    app.showAutoWhatsNewSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        app.openPortMap(focusTps: nil)
+                    }
+                },
+                onOpenFontSettings: {
+                    app.showAutoWhatsNewSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        app.showFontSettingsDirect = true
+                    }
+                }
+            )
+            .preferredColorScheme(app.themeMode.preferredColorScheme)
+            .applySiapFontSettings(SiapFontStore.shared.settings)
+        }
     }
 }
 
@@ -599,6 +640,25 @@ struct SiapTopAppBar: View {
                 }
                 .buttonStyle(.plain)
             } else if !isSubView {
+                // V2.1.1 Port Map Button directly in Top Bar (Matches Android HomeTopBar)
+                Button {
+                    app.openPortMap(focusTps: nil)
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "map.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("Peta")
+                            .font(.system(size: 11, weight: .heavy))
+                    }
+                    .padding(.horizontal, 8.5)
+                    .frame(height: 30)
+                    .background(colors.accentContainer)
+                    .foregroundStyle(colors.onAccentContainer)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Peta Pelabuhan dan Cuaca Tanjung Priok")
+
                 // GPS Pill (Matches Android v2 HomeTopBar)
                 Button {
                     app.locationManager.request()

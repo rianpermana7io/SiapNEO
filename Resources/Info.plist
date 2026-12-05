@@ -17,9 +17,19 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.0</string>
+	<string>2.1.1</string>
 	<key>CFBundleVersion</key>
-	<string>223</string>
+	<string>238</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>IBMPlexSans.ttf</string>
+		<string>Newsreader.ttf</string>
+		<string>PlusJakartaSans.ttf</string>
+		<string>Roboto.ttf</string>
+		<string>Nunito.ttf</string>
+		<string>RobotoCondensed.ttf</string>
+		<string>PublicSans.ttf</string>
+	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.kemenkeu.bcpriok.siapneo.ios.newdoccheck</string>
@@ -32,6 +42,7 @@
 	<array>
 		<string>apple-magnifier</string>
 		<string>whatsapp</string>
+		<string>comgooglemaps</string>
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
