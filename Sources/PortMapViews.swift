@@ -1,8 +1,5 @@
 import SwiftUI
 import MapKit
-import AVFoundation
-import AVKit
-import WebKit
 import UIKit
 
 // MARK: - 1. Custom MapKit Annotation & Pin Views
@@ -677,7 +674,10 @@ struct PortMapScreenView: View {
             case .cctv:
                 CctvSideDrawerView(vm: vm, colors: colors) { cam in
                     activeSheet = nil
-                    vm.selectCctv(cam, openPlayer: true)
+                    vm.selectCctv(cam, openPlayer: false)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) {
+                        vm.playingCctv = cam
+                    }
                 } onFocusCamera: { cam in
                     activeSheet = nil
                     vm.showCctvPins = true
@@ -2267,10 +2267,29 @@ private struct CctvSideDrawerView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(cam.displayName(customNames: vm.customCctvNames))
-                            .font(.system(size: 12.5, weight: .bold))
-                            .foregroundStyle(colors.ink)
-                            .lineLimit(1)
+                        HStack(spacing: 5) {
+                            Text(cam.displayName(customNames: vm.customCctvNames))
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(colors.ink)
+                                .lineLimit(1)
+                            if let probed {
+                                Text(probed ? "AKTIF" : "MATI")
+                                    .font(.system(size: 8.5, weight: .heavy))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(probed ? colors.statusProsesBg : colors.statusSiapBg)
+                                    .foregroundStyle(probed ? colors.statusProsesFg : colors.statusSiapFg)
+                                    .clipShape(Capsule())
+                            } else if cam.isWebPortalCamera {
+                                Text("WEB")
+                                    .font(.system(size: 8.5, weight: .heavy))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(colors.surfaceContainer)
+                                    .foregroundStyle(colors.inkMuted)
+                                    .clipShape(Capsule())
+                            }
+                        }
                         Text("\(cam.categoryType.shortLabel) · \(cam.corridor) · \(cam.resolvedCity)")
                             .font(.system(size: 10.5))
                             .foregroundStyle(colors.inkMuted)
@@ -2478,298 +2497,3 @@ private struct AirQualityDrawerView: View {
     }
 }
 
-// MARK: - 10. CctvLivePlayerSheet (Native AVPlayer HLS + Snapshot Auto-Refresh + Web Portal)
-
-struct CctvLivePlayerSheet: View {
-    @ObservedObject var vm: PortMapViewModel
-    let camera: CctvCamera
-    let colors: SiapColors
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var player: AVPlayer?
-    @State private var isLoading = true
-    @State private var errorMsg: String?
-    @State private var snapshotImage: UIImage?
-    @State private var snapshotTask: Task<Void, Never>?
-    @State private var showRename = false
-    @State private var renameText = ""
-
-    private var isFav: Bool { vm.favoriteCctvIds.contains(camera.id) }
-    private var displayName: String { camera.displayName(customNames: vm.customCctvNames) }
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                // HUD Top Bar
-                HStack(spacing: 10) {
-                    Button {
-                        cleanup()
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(Color.white.opacity(0.16))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            HStack(spacing: 4) {
-                                Circle().fill(Color.red).frame(width: 7, height: 7)
-                                Text("LIVE")
-                                    .font(.system(size: 9.5, weight: .heavy))
-                                    .foregroundStyle(.white)
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.red.opacity(0.85))
-                            .clipShape(Capsule())
-
-                            Text(displayName)
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                        }
-                        Text("\(camera.corridor) · \(camera.provider)")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color.white.opacity(0.72))
-                            .lineLimit(1)
-                    }
-
-                    Spacer()
-
-                    Button {
-                        vm.toggleFavoriteCctv(camera.id)
-                    } label: {
-                        Image(systemName: isFav ? "star.fill" : "star")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(isFav ? SiapColors.brandAmber : .white)
-                            .frame(width: 36, height: 36)
-                            .background(Color.white.opacity(0.14))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        renameText = displayName
-                        showRename = true
-                    } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(Color.white.opacity(0.14))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.black.opacity(0.85))
-
-                // Main Player Surface
-                ZStack {
-                    if camera.isWebPortalCamera {
-                        if let webUrl = camera.resolvedWebUrl() {
-                            CctvWebPortalView(url: webUrl)
-                        } else {
-                            errorPlaceholder("URL portal web kamera tidak tersedia.")
-                        }
-                    } else if camera.isSnapshotCamera {
-                        if let img = snapshotImage {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        } else if let err = errorMsg {
-                            errorPlaceholder(err)
-                        } else {
-                            ProgressView("Memuat snapshot Pintu Air SDA...")
-                                .tint(.white)
-                                .foregroundStyle(.white)
-                        }
-                    } else {
-                        if let player {
-                            VideoPlayer(player: player)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        } else if let err = errorMsg {
-                            errorPlaceholder(err)
-                        } else {
-                            ProgressView("Menghubungkan siaran HLS...")
-                                .tint(.white)
-                                .foregroundStyle(.white)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                // Bottom Info & Retry Bar
-                HStack(spacing: 10) {
-                    Text("\(camera.categoryType.label) · \(camera.resolvedCity)")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.8))
-                    Spacer()
-                    if let webUrl = camera.resolvedWebUrl(), camera.isWebPortalCamera {
-                        Button {
-                            UIApplication.shared.open(webUrl)
-                        } label: {
-                            Label("Buka Safari", systemImage: "safari")
-                                .font(.system(size: 11.5, weight: .bold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Color.white.opacity(0.18))
-                                .foregroundStyle(.white)
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Button {
-                            startPlayback()
-                        } label: {
-                            Label("Muat Ulang", systemImage: "arrow.clockwise")
-                                .font(.system(size: 11.5, weight: .bold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Color.white.opacity(0.18))
-                                .foregroundStyle(.white)
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.black.opacity(0.85))
-            }
-        }
-        .onAppear { startPlayback() }
-        .onDisappear { cleanup() }
-        .alert("Ubah Nama CCTV", isPresented: $showRename) {
-            TextField("Nama tampilan kamera", text: $renameText)
-            Button("Reset Bawaan") { vm.renameCctv(camera.id, newName: "") }
-            Button("Batal", role: .cancel) {}
-            Button("Simpan") { vm.renameCctv(camera.id, newName: renameText) }
-        } message: {
-            Text("Nama asli: \(camera.name)")
-        }
-    }
-
-    private func errorPlaceholder(_ msg: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "video.slash.fill")
-                .font(.system(size: 36))
-                .foregroundStyle(.red)
-            Text(msg)
-                .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.85))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 28)
-            Button("Coba Lagi") { startPlayback() }
-                .font(.system(size: 13, weight: .bold))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(colors.secondary)
-                .foregroundStyle(.white)
-                .clipShape(Capsule())
-        }
-    }
-
-    private func startPlayback() {
-        cleanup()
-        errorMsg = nil
-        isLoading = true
-
-        if camera.isWebPortalCamera {
-            isLoading = false
-            return
-        }
-
-        if camera.isSnapshotCamera {
-            snapshotTask = Task {
-                while !Task.isCancelled {
-                    await fetchSnapshotOnce()
-                    try? await Task.sleep(nanoseconds: 5_000_000_000)
-                }
-            }
-            return
-        }
-
-        let raw = camera.resolvedStreamUrl
-        guard let url = URL(string: raw) else {
-            errorMsg = "URL stream CCTV tidak valid."
-            isLoading = false
-            return
-        }
-        let hdrs = CctvHttpHeaders.headers(for: raw)
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": hdrs])
-        let item = AVPlayerItem(asset: asset)
-        let p = AVPlayer(playerItem: item)
-        p.isMuted = true
-        p.play()
-        self.player = p
-        self.isLoading = false
-    }
-
-    private func fetchSnapshotOnce() async {
-        guard let url = URL(string: camera.resolvedStreamUrl) else {
-            await MainActor.run { errorMsg = "URL snapshot tidak valid." }
-            return
-        }
-        var req = URLRequest(url: url)
-        for (k, v) in CctvHttpHeaders.headers(for: camera.resolvedStreamUrl) {
-            req.setValue(v, forHTTPHeaderField: k)
-        }
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 10
-        let sess = URLSession(configuration: cfg, delegate: PermissiveTLSDelegate.shared, delegateQueue: nil)
-        defer { sess.finishTasksAndInvalidate() }
-        do {
-            let (data, _) = try await sess.data(for: req)
-            if let img = UIImage(data: data) {
-                await MainActor.run {
-                    self.snapshotImage = img
-                    self.errorMsg = nil
-                    self.isLoading = false
-                }
-            } else {
-                await MainActor.run {
-                    self.errorMsg = "Kamera snapshot sedang tidak mengirim gambar."
-                }
-            }
-        } catch {
-            await MainActor.run {
-                if self.snapshotImage == nil {
-                    self.errorMsg = "Gagal memuat snapshot: \(error.localizedDescription)"
-                }
-            }
-        }
-    }
-
-    private func cleanup() {
-        player?.pause()
-        player = nil
-        snapshotTask?.cancel()
-        snapshotTask = nil
-    }
-}
-
-private struct CctvWebPortalView: UIViewRepresentable {
-    let url: URL
-
-    func makeUIView(context: Context) -> WKWebView {
-        let cfg = WKWebViewConfiguration()
-        cfg.allowsInlineMediaPlayback = true
-        let web = WKWebView(frame: .zero, configuration: cfg)
-        web.isOpaque = false
-        web.backgroundColor = .black
-        web.load(URLRequest(url: url))
-        return web
-    }
-
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-}

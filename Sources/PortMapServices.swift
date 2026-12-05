@@ -235,7 +235,7 @@ final class CctvUserPrefsStore {
 }
 
 enum CctvHttpHeaders {
-    static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) SIAP-NEO/2.1.1"
+    static let userAgent = "Mozilla/5.0 (Linux; Android 14) SIAP-NEO/2.1"
 
     static func headers(for urlString: String) -> [String: String] {
         var hdrs: [String: String] = ["User-Agent": userAgent]
@@ -257,9 +257,13 @@ actor CctvAvailabilityProber {
     static let shared = CctvAvailabilityProber()
 
     private lazy var session: URLSession = {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 6
-        cfg.timeoutIntervalForResource = 8
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 7
+        cfg.timeoutIntervalForResource = 9
+        cfg.httpShouldSetCookies = true
+        cfg.httpCookieAcceptPolicy = .always
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.urlCache = nil
         return URLSession(configuration: cfg, delegate: PermissiveTLSDelegate.shared, delegateQueue: nil)
     }()
 
@@ -278,7 +282,7 @@ actor CctvAvailabilityProber {
             let (data, response) = try await session.data(for: req)
             guard let http = response as? HTTPURLResponse else { return false }
             if http.statusCode == 429 { return true }
-            guard (200...299).contains(http.statusCode) else { return false }
+            guard (200...299).contains(http.statusCode), data.count > 16 else { return false }
             if camera.isSnapshotCamera {
                 let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
                 return ct.contains("image/") || data.count > 1024
@@ -1390,7 +1394,7 @@ final class PortMapViewModel: ObservableObject {
     var filteredCctvCameras: [CctvCamera] {
         let q = cctvSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let tpsList = catalog.tpsList
-        return cctvCameras.filter { cam in
+        let filtered = cctvCameras.filter { cam in
             if cctvFavoritesOnly && !favoriteCctvIds.contains(cam.id) { return false }
             if !cctvSelectedCategories.contains(cam.categoryType) { return false }
             if cctvSelectedArea != "Semua" && cam.resolvedCity != cctvSelectedArea { return false }
@@ -1413,6 +1417,29 @@ final class PortMapViewModel: ObservableObject {
                     || cam.provider.lowercased().contains(q)
             }
             return true
+        }
+        // Smart ordering: Favorites -> Verified Online -> Native Live HLS/Snapshot -> Web Portal -> Known Offline
+        return filtered.sorted { a, b in
+            let aRank = cctvSortRank(a)
+            let bRank = cctvSortRank(b)
+            if aRank != bRank { return aRank < bRank }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+    }
+
+    private func cctvSortRank(_ cam: CctvCamera) -> Int {
+        let isFav = favoriteCctvIds.contains(cam.id)
+        let probed = cctvProbeStatuses[cam.id]
+        if isFav { return probed == false ? 2 : 0 }
+        if probed == true { return cam.isWebPortalCamera ? 3 : 1 }
+        if probed == false { return 5 }
+        return cam.isWebPortalCamera ? 4 : 2
+    }
+
+    func markCctvProbeResult(_ id: String, isOnline: Bool) {
+        if cctvProbeStatuses[id] != isOnline {
+            cctvProbeStatuses[id] = isOnline
+            CctvUserPrefsStore.shared.saveProbeStatuses(cctvProbeStatuses)
         }
     }
 
